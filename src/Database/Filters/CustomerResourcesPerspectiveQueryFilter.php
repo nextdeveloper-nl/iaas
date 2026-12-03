@@ -213,21 +213,27 @@ class CustomerResourcesPerspectiveQueryFilter extends AbstractQueryFilter
 
     public function iamAccountId($value)
     {
-            $iamAccount = \NextDeveloper\IAM\Database\Models\Accounts::where('uuid', $value)->first();
+        //  Resolved WITHOUT the authorization scope: a staff user cannot see the IAM account of a customer through
+        //  their own scope, the lookup came back empty, no where was added and the filter was silently ignored, so
+        //  the endpoint returned every visible account's rows. The rows themselves stay protected by the model's
+        //  own scopes. An unknown uuid returns nothing instead of everything.
+        $iamAccount = \NextDeveloper\IAM\Database\Models\Accounts::withoutGlobalScopes()
+            ->where('uuid', $value)
+            ->first();
 
         if($iamAccount) {
             return $this->builder->where('iam_account_id', '=', $iamAccount->id);
         }
+
+        return $this->builder->whereRaw('1 = 0');
     }
 
     
     public function resourceId($value)
     {
-            $resource = \NextDeveloper\\Database\Models\Resources::where('uuid', $value)->first();
-
-        if($resource) {
-            return $this->builder->where('resource_id', '=', $resource->id);
-        }
+        //  The generated version resolved a Resources model that does not exist (and was a PHP syntax error that made
+        //  this whole filter class unloadable). The view carries resource_uuid, so filter on it directly.
+        return $this->builder->where('resource_uuid', '=', $value);
     }
 
         //  This is an alias function of resource
