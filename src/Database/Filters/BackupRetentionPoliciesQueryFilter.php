@@ -147,11 +147,19 @@ class BackupRetentionPoliciesQueryFilter extends AbstractQueryFilter
 
     public function iamAccountId($value)
     {
-            $iamAccount = \NextDeveloper\IAM\Database\Models\Accounts::where('uuid', $value)->first();
+        //  Resolved WITHOUT the authorization scope: a staff user cannot see the IAM account of a customer through
+        //  their own scope, the lookup came back empty, no where was added and the filter was silently ignored, so
+        //  the endpoint returned every visible account's rows. The rows themselves stay protected by the model's
+        //  own scopes. An unknown uuid returns nothing instead of everything.
+        $iamAccount = \NextDeveloper\IAM\Database\Models\Accounts::withoutGlobalScopes()
+            ->where('uuid', $value)
+            ->first();
 
         if($iamAccount) {
             return $this->builder->where('iam_account_id', '=', $iamAccount->id);
         }
+
+        return $this->builder->whereRaw('1 = 0');
     }
 
 

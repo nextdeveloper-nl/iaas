@@ -181,7 +181,7 @@ class VirtualMachineMigrationsQueryFilter extends AbstractQueryFilter
     
     public function sourceIaasComputeMemberId($value)
     {
-            $sourceIaasComputeMember = \NextDeveloper\\Database\Models\SourceIaasComputeMembers::where('uuid', $value)->first();
+            $sourceIaasComputeMember = \NextDeveloper\IAAS\Database\Models\ComputeMembers::where('uuid', $value)->first();
 
         if($sourceIaasComputeMember) {
             return $this->builder->where('source_iaas_compute_member_id', '=', $sourceIaasComputeMember->id);
@@ -196,7 +196,7 @@ class VirtualMachineMigrationsQueryFilter extends AbstractQueryFilter
     
     public function targetIaasComputeMemberId($value)
     {
-            $targetIaasComputeMember = \NextDeveloper\\Database\Models\TargetIaasComputeMembers::where('uuid', $value)->first();
+            $targetIaasComputeMember = \NextDeveloper\IAAS\Database\Models\ComputeMembers::where('uuid', $value)->first();
 
         if($targetIaasComputeMember) {
             return $this->builder->where('target_iaas_compute_member_id', '=', $targetIaasComputeMember->id);
@@ -211,7 +211,7 @@ class VirtualMachineMigrationsQueryFilter extends AbstractQueryFilter
     
     public function sourceIaasStorageVolumeId($value)
     {
-            $sourceIaasStorageVolume = \NextDeveloper\\Database\Models\SourceIaasStorageVolumes::where('uuid', $value)->first();
+            $sourceIaasStorageVolume = \NextDeveloper\IAAS\Database\Models\StorageVolumes::where('uuid', $value)->first();
 
         if($sourceIaasStorageVolume) {
             return $this->builder->where('source_iaas_storage_volume_id', '=', $sourceIaasStorageVolume->id);
@@ -226,7 +226,7 @@ class VirtualMachineMigrationsQueryFilter extends AbstractQueryFilter
     
     public function targetIaasStorageVolumeId($value)
     {
-            $targetIaasStorageVolume = \NextDeveloper\\Database\Models\TargetIaasStorageVolumes::where('uuid', $value)->first();
+            $targetIaasStorageVolume = \NextDeveloper\IAAS\Database\Models\StorageVolumes::where('uuid', $value)->first();
 
         if($targetIaasStorageVolume) {
             return $this->builder->where('target_iaas_storage_volume_id', '=', $targetIaasStorageVolume->id);
@@ -241,7 +241,7 @@ class VirtualMachineMigrationsQueryFilter extends AbstractQueryFilter
     
     public function sourceIaasStorageMemberId($value)
     {
-            $sourceIaasStorageMember = \NextDeveloper\\Database\Models\SourceIaasStorageMembers::where('uuid', $value)->first();
+            $sourceIaasStorageMember = \NextDeveloper\IAAS\Database\Models\StorageMembers::where('uuid', $value)->first();
 
         if($sourceIaasStorageMember) {
             return $this->builder->where('source_iaas_storage_member_id', '=', $sourceIaasStorageMember->id);
@@ -256,7 +256,7 @@ class VirtualMachineMigrationsQueryFilter extends AbstractQueryFilter
     
     public function targetIaasStorageMemberId($value)
     {
-            $targetIaasStorageMember = \NextDeveloper\\Database\Models\TargetIaasStorageMembers::where('uuid', $value)->first();
+            $targetIaasStorageMember = \NextDeveloper\IAAS\Database\Models\StorageMembers::where('uuid', $value)->first();
 
         if($targetIaasStorageMember) {
             return $this->builder->where('target_iaas_storage_member_id', '=', $targetIaasStorageMember->id);
@@ -271,11 +271,19 @@ class VirtualMachineMigrationsQueryFilter extends AbstractQueryFilter
     
     public function iamAccountId($value)
     {
-            $iamAccount = \NextDeveloper\IAM\Database\Models\Accounts::where('uuid', $value)->first();
+        //  Resolved WITHOUT the authorization scope: a staff user cannot see the IAM account of a customer through
+        //  their own scope, the lookup came back empty, no where was added and the filter was silently ignored, so
+        //  the endpoint returned every visible account's rows. The rows themselves stay protected by the model's
+        //  own scopes. An unknown uuid returns nothing instead of everything.
+        $iamAccount = \NextDeveloper\IAM\Database\Models\Accounts::withoutGlobalScopes()
+            ->where('uuid', $value)
+            ->first();
 
         if($iamAccount) {
             return $this->builder->where('iam_account_id', '=', $iamAccount->id);
         }
+
+        return $this->builder->whereRaw('1 = 0');
     }
 
     
