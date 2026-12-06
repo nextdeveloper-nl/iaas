@@ -6,6 +6,7 @@ use Illuminate\Support\Str;
 use NextDeveloper\IAAS\Database\Models\ComputeMembers;
 use NextDeveloper\IAAS\Database\Models\ComputePools;
 use NextDeveloper\IAAS\Services\ComputeMembersService;
+use NextDeveloper\IAAS\Services\ComputePoolsService;
 use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
 
 class ResourceCalculationHelper
@@ -152,6 +153,11 @@ class ResourceCalculationHelper
     }
 
     public static function getDiskSizeAgainstRam(ComputePools $cp, $ram) {
+        // Star pools: disk is not tied to ram; 10GB is the minimum root disk, the customer selects the real size
+        if($cp->pool_type == 'star') {
+            return ComputePoolsService::STAR_DEFAULT_DISK_GB;
+        }
+
         $ram = self::getActualRam($ram);
 
         return $cp->disk_ram_ratio * $ram;

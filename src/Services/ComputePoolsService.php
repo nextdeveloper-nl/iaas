@@ -20,6 +20,8 @@ use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
  */
 class ComputePoolsService extends AbstractComputePoolsService
 {
+    // Minimum root disk size (GB) of star type virtual machines; the customer picks the actual size
+    const STAR_DEFAULT_DISK_GB = 10;
 
     // EDIT AFTER HERE - WARNING: ABOVE THIS LINE MAY BE REGENERATED AND YOU MAY LOSE CODE
 
@@ -43,6 +45,11 @@ class ComputePoolsService extends AbstractComputePoolsService
 
         $currency = Currencies::where('id', $computePool->common_currency_id)->first();
 
+        // Star pools: disk is NOT part of the package. The package returns disk 0 and its price is the ram price
+        // only; the customer selects the root disk size on the panel and that disk is priced from the datacenter's
+        // ssd storage pool (see the storage pool pricing endpoint). Other pools keep disk_ram_ratio * ram.
+        $isStar = $computePool->pool_type == 'star';
+
         for($gb = 1; $gb < $computeMembers->free_ram; $gb = $gb * 2){
             $cpu = 2;
 
@@ -59,9 +66,12 @@ class ComputePoolsService extends AbstractComputePoolsService
                 'name'  =>  $computePool->code_name . ' ' . $gb,
                 'ram'   =>  $gb,
                 'cpu'   =>  $cpu,
-                'disk'  =>  $computePool->disk_ram_ratio * $gb,
+                'disk'  =>  $isStar ? 0 : $computePool->disk_ram_ratio * $gb,
                 'monthly'   =>  $computePool->price_pergb_month * $gb . ' ' . $currency->code,
-                'hourly'    =>  $computePool->price_pergb * $gb . ' ' . $currency->code
+                'hourly'    =>  $computePool->price_pergb * $gb . ' ' . $currency->code,
+                // Numeric amounts so callers don't have to re-derive prices from the pool columns
+                'monthly_amount'    =>  $computePool->price_pergb_month * $gb,
+                'hourly_amount'     =>  $computePool->price_pergb * $gb
             ];
 
             if($gb > 1024)
