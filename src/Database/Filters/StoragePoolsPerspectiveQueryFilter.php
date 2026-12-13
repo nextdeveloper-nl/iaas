@@ -186,6 +186,36 @@ class StoragePoolsPerspectiveQueryFilter extends AbstractQueryFilter
 
     // EDIT AFTER HERE - WARNING: ABOVE THIS LINE MAY BE REGENERATED AND YOU MAY LOSE CODE
 
+    /**
+     * Filters pools by datacenter uuid. The perspective view only exposes the datacenter name, not its id, so this
+     * filter was missing and the iaasDatacenterId param was silently ignored (every pool returned). We resolve the
+     * datacenter without global scopes and match pools through a subquery on iaas_storage_pools.
+     * Unknown uuid returns nothing instead of everything.
+     */
+    public function iaasDatacenterId($value)
+    {
+        $datacenter = \NextDeveloper\IAAS\Database\Models\Datacenters::withoutGlobalScopes()
+            ->where('uuid', $value)
+            ->first();
+
+        if(!$datacenter) {
+            return $this->builder->whereRaw('1 = 0');
+        }
+
+        return $this->builder->whereIn(
+            'id',
+            \NextDeveloper\IAAS\Database\Models\StoragePools::withoutGlobalScopes()
+                ->where('iaas_datacenter_id', $datacenter->id)
+                ->select('id')
+        );
+    }
+
+    // Snake case alias of iaasDatacenterId
+    public function iaas_datacenter_id($value)
+    {
+        return $this->iaasDatacenterId($value);
+    }
+
 
 
 
