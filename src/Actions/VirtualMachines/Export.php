@@ -21,6 +21,7 @@ use NextDeveloper\IAAS\Services\VirtualMachinesService;
 use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
 use NextDeveloper\IAM\Helpers\UserHelper;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 /**
  * This action exports a virtual machine to a machine image repository and registers the
@@ -141,7 +142,7 @@ class Export extends AbstractAction
             if(!empty($snapshotResult['error']) || empty($snapshotResult['output']))
                 throw new \RuntimeException('Failed to take snapshot for export: ' . json_encode($snapshotResult));
 
-            $snapshot = $this->createDisposableVm('Snapshot of ', $snapshotResult['output']);
+            $snapshot = $this->createDisposableVm('export-snapshot-', $snapshotResult['output']);
 
             $vmDriver->fixVmName($snapshot);
 
@@ -160,7 +161,7 @@ class Export extends AbstractAction
             if(empty($cloneResult['output']))
                 throw new \RuntimeException('Failed to clone VM for export: ' . json_encode($cloneResult));
 
-            $clonedVm = $this->createDisposableVm('Clone of ', $cloneResult['output']);
+            $clonedVm = $this->createDisposableVm('export-clone-', $cloneResult['output']);
 
             //  The snapshot is not needed anymore.
             $this->destroyDisposableVm($snapshot);
@@ -250,7 +251,9 @@ class Export extends AbstractAction
     private function createDisposableVm(string $prefix, string $hypervisorUuid): VirtualMachines
     {
         return VirtualMachinesService::create([
-            'name'                  =>  $prefix . $this->model->name,
+            //  Security: fixVmName() puts this name into a shell command on the compute member, so the
+            //  disposable VMs get a fixed, generated name instead of one derived from the user's VM name.
+            'name'                  =>  $prefix . Str::uuid()->toString(),
             'hypervisor_uuid'       =>  $hypervisorUuid,
             'is_snapshot'           =>  true,
             'is_draft'              =>  false,
