@@ -249,7 +249,10 @@ class VirtualMachinesXenService extends AbstractXenService
         //  If the iso27001 is not enabled, we can set the name-label to the VM name
         //  Otherwise, we need to set the name-label to the VM uuid
         if (!$computePool->is_iso27001_enabled) {
-            $command = 'xe vm-param-set name-label="' . $vm->name . '" uuid=' . $vm->hypervisor_uuid;
+            //  Security: the VM name is user controlled and this command runs in a shell on the compute
+            //  member, so the name has to be escaped (it used to be wrapped in double quotes, which
+            //  allowed command injection with a name like: x"; reboot; echo ").
+            $command = 'xe vm-param-set name-label=' . escapeshellarg($vm->name) . ' uuid=' . $vm->hypervisor_uuid;
 
             $vm->update([
                 'hypervisor_data' => VirtualMachinesXenService::getVmParameters($vm)
