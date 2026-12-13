@@ -206,6 +206,9 @@ class Export extends AbstractAction
                 //  Security: never copy the VM credentials into a public image, everyone could read them.
                 'default_username'      =>  $isPublic ? null : $this->model->username,
                 'default_password'      =>  $isPublic ? null : VirtualMachinesService::getRawPasswordById($this->model->id),
+                //  is_iso has to be set explicitly: the column defaults to true, which made exported
+                //  images show up as ISOs and disappear from the is_iso=false machine image list.
+                'is_iso'                =>  false,
                 'is_virtual_machine_image'  =>  true,
                 'is_public'             =>  $isPublic,
                 'os'                    =>  $this->model->os,
