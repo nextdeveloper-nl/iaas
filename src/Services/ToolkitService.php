@@ -371,6 +371,9 @@ class ToolkitService
             'capabilities/change-password/windows.ps1'     => 'change-password.ps1',
             'capabilities/apply-env-vars/windows.ps1'      => 'apply-env-vars.ps1',
             'capabilities/apply-ssh-keys/windows.ps1'      => 'apply-ssh-keys.ps1',
+            //  Installs/starts the PlusClouds agent (plusclouds.exe + agent.yaml, also at the ISO root);
+            //  apply-configuration.ps1 calls it as its last step (toolkit >= v1.7.1).
+            'agents/windows-vm-service/deploy-service.ps1' => 'deploy-service.ps1',
         ];
     }
 

@@ -606,6 +606,19 @@ class VirtualMachinesXenService extends AbstractXenService
                 centralRepo: $centralRepo
             );
 
+            //  PlusClouds agent (Windows service) - same as the Linux ISO: the agent
+            //  binary is taken from the repo host's /home/plusclouds directory and its
+            //  per-VM agent.yaml (agent uuid / api key) is generated here. The binary
+            //  gets an .exe name so Windows can run it.
+            $command .= 'cp /home/plusclouds/plusclouds.windows config-iso/' . $vm->uuid . '/plusclouds.exe ' . PHP_EOL;
+
+            $command .= $uploadConfig(
+                filename: 'agent.yaml',
+                content: base64_encode(VirtualMachinesMetadataService::getAgentYaml($vm)),
+                vm: $vm,
+                centralRepo: $centralRepo
+            );
+
             $result = self::performCommand($command, $centralRepo);
 
             $command = '';
