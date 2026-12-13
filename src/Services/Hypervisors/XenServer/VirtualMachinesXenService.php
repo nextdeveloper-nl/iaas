@@ -558,9 +558,6 @@ class VirtualMachinesXenService extends AbstractXenService
 
         if ($centralRepo) {
             $metadata = VirtualMachinesService::getMetadata($vm);
-            $includeEnvVars = !empty($metadata['env_vars']);
-            $includeSshKeys = !empty($metadata['ssh_keys']);
-
             $uploadConfig = function($filename, $content, $vm, $centralRepo) {
                 $command = 'echo "' . $content . '" > config-iso/' . $vm->uuid . '/' . $filename . '.base64';
                 $command .= PHP_EOL;
@@ -581,28 +578,30 @@ class VirtualMachinesXenService extends AbstractXenService
             //  Stage this VM's selected PowerShell capabilities straight from the
             //  repo host's own toolkit cache - no bytes flow through the app server.
             $command = ToolkitService::copyCommand(
-                ToolkitService::windowsCapabilityPaths($includeEnvVars, $includeSshKeys),
+                ToolkitService::windowsCapabilityPaths(),
                 $vm->uuid
             );
             $command .= PHP_EOL;
+
+            //  apply-configuration.ps1 is the toolkit's own
+            //  capabilities/apply-configuration/windows.ps1 (no longer generated
+            //  here), and it expects its sibling scripts flat next to it - so these
+            //  are copied to the ISO root rather than keeping their nested paths.
+            foreach (ToolkitService::windowsRootFiles() as $sourcePath => $destFilename) {
+                $command .= ToolkitService::copyToIsoRootCommand($sourcePath, $destFilename, $vm->uuid);
+                $command .= PHP_EOL;
+            }
 
             $result = self::performCommand($command, $centralRepo);
 
             $command = '';
 
-            //  pc-meta-data.json and apply-configuration.ps1 are inherently per-VM
-            //  dynamic content, so they still flow through the app server, same as
-            //  user-data/meta-data do on the Linux side.
+            //  pc-meta-data.json is inherently per-VM dynamic content, so it still
+            //  flows through the app server, same as user-data/meta-data do on the
+            //  Linux side. apply-configuration.ps1 now comes from the toolkit (above).
             $command .= $uploadConfig(
                 filename: 'pc-meta-data.json',
                 content: base64_encode(json_encode($metadata)),
-                vm: $vm,
-                centralRepo: $centralRepo
-            );
-
-            $command .= $uploadConfig(
-                filename: 'apply-configuration.ps1',
-                content: base64_encode(ToolkitService::renderWindowsPlaybook($includeEnvVars, $includeSshKeys)),
                 vm: $vm,
                 centralRepo: $centralRepo
             );

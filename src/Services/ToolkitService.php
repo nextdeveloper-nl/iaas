@@ -351,65 +351,38 @@ class ToolkitService
     }
 
     /**
-     * The list of toolkit-relative capability paths this VM's Windows config
-     * needs. Mirrors what renderWindowsPlaybook() references - keep both in
-     * sync.
+     * Toolkit-relative paths that must sit flat at the ISO root for Windows
+     * VMs, as [toolkit path => ISO root filename].
+     *
+     * The toolkit's own capabilities/apply-configuration/windows.ps1 is used as
+     * the master script (renamed to apply-configuration.ps1, the filename
+     * register-startup-task.ps1 looks for on the mounted ISO). It calls its
+     * sibling scripts as flat files next to itself ("$ScriptDir\change-hostname.ps1"),
+     * so those are flattened to the ISO root too instead of keeping their
+     * nested capabilities/... paths. The script decides at runtime from
+     * pc-meta-data.json which of them to run, so all are always included.
+     * We no longer generate this script ourselves (renderWindowsPlaybook() removed).
      */
-    public static function windowsCapabilityPaths(bool $includeEnvVars, bool $includeSshKeys): array
+    public static function windowsRootFiles(): array
     {
-        $paths = [
-            'capabilities/change-hostname/windows.ps1',
-            'capabilities/change-password/windows.ps1',
-            'agents/windows-vm-service/register-startup-task.ps1',
+        return [
+            'capabilities/apply-configuration/windows.ps1' => 'apply-configuration.ps1',
+            'capabilities/change-hostname/windows.ps1'     => 'change-hostname.ps1',
+            'capabilities/change-password/windows.ps1'     => 'change-password.ps1',
+            'capabilities/apply-env-vars/windows.ps1'      => 'apply-env-vars.ps1',
+            'capabilities/apply-ssh-keys/windows.ps1'      => 'apply-ssh-keys.ps1',
         ];
-
-        if ($includeEnvVars) {
-            $paths[] = 'capabilities/apply-env-vars/windows.ps1';
-        }
-
-        if ($includeSshKeys) {
-            $paths[] = 'capabilities/apply-ssh-keys/windows.ps1';
-        }
-
-        return $paths;
     }
 
     /**
-     * Renders apply-configuration.ps1 content dynamically - same filename
-     * register-startup-task.ps1 already hardcodes looking for on the mounted
-     * config ISO, so nothing on the guest side needs to change.
+     * Toolkit-relative paths for Windows files that keep their nested
+     * directory on the ISO (copied with copyCommand()).
      */
-    public static function renderWindowsPlaybook(bool $includeEnvVars, bool $includeSshKeys): string
+    public static function windowsCapabilityPaths(): array
     {
-        $lines = [
-            '#Requires -RunAsAdministrator',
-            "\$ErrorActionPreference = 'Stop'",
-            '$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path',
-            "\$MetaDataFile = Join-Path \$ScriptDir 'pc-meta-data.json'",
-            '',
-            'if (-not (Test-Path $MetaDataFile)) {',
-            '    Write-Error "pc-meta-data.json not found at $MetaDataFile"',
-            '    exit 1',
-            '}',
-            '',
-            '$metadata = Get-Content $MetaDataFile -Raw | ConvertFrom-Json',
-            '',
-            "& (Join-Path \$ScriptDir 'capabilities\\change-hostname\\windows.ps1') -Hostname \$metadata.hostname",
-            "& (Join-Path \$ScriptDir 'capabilities\\change-password\\windows.ps1') -Username \$metadata.username -Password \$metadata.password",
+        return [
+            'agents/windows-vm-service/register-startup-task.ps1',
         ];
-
-        if ($includeEnvVars) {
-            $lines[] = "& (Join-Path \$ScriptDir 'capabilities\\apply-env-vars\\windows.ps1') -EnvVars \$metadata.env_vars";
-        }
-
-        if ($includeSshKeys) {
-            $lines[] = "& (Join-Path \$ScriptDir 'capabilities\\apply-ssh-keys\\windows.ps1') -Username \$metadata.username -SshKeys \$metadata.ssh_keys";
-        }
-
-        $lines[] = '';
-        $lines[] = 'Write-Host "==> Configuration applied successfully."';
-
-        return implode("\n", $lines) . "\n";
     }
 
     /* =======================================================================
