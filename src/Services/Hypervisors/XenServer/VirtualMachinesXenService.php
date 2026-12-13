@@ -548,6 +548,40 @@ class VirtualMachinesXenService extends AbstractXenService
         return true;
     }
 
+    /**
+     * Ejects the VM's CD and inserts its (freshly regenerated) config ISO again.
+     *
+     * updateConfigurationIso() only replaces config-{uuid}.iso on the ISO repository; the
+     * hypervisor keeps the old disc attached to a running VM, so the guest keeps reading
+     * stale contents until the drive is re-inserted. Used by the RegenerateConfigurationImage
+     * action (the Start/Restart flows mount the ISO themselves).
+     *
+     * @throws \Exception when the ISO is missing from the repository or the CD cannot be
+     *                    ejected/inserted (e.g. the guest has locked the tray).
+     */
+    public static function remountConfigurationIso(VirtualMachines $vm): bool
+    {
+        $image = RepositoryImagesService::getCloudInitImage($vm);
+
+        if (!$image) {
+            throw new \Exception('Configuration ISO config-' . $vm->uuid . '.iso was not found in the repository, so I cannot insert it.');
+        }
+
+        $vm = $vm->fresh();
+
+        //  vm-cd-insert needs an empty drive. unmountCD() returns false when the CD is still
+        //  attached after the eject (e.g. the guest locked the tray), so stop in that case.
+        if (!self::unmountCD($vm)) {
+            throw new \Exception('Could not eject the CD of VM ' . $vm->uuid . '; the guest may have locked the drive.');
+        }
+
+        if (!self::mountCD($vm->fresh(), $image, true)) {
+            throw new \Exception('Could not insert configuration ISO ' . $image->filename . ' into the CD drive of VM ' . $vm->uuid . '.');
+        }
+
+        return true;
+    }
+
     public static function updateConfigurationIsoForWindows(VirtualMachines $vm): bool
     {
         if (config('leo.debug.iaas.compute_members'))
