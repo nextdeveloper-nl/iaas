@@ -598,7 +598,9 @@ class VirtualMachinesXenService extends AbstractXenService
         if ($centralRepo) {
             $metadata = VirtualMachinesService::getMetadata($vm);
             $uploadConfig = function($filename, $content, $vm, $centralRepo) {
-                $command = 'echo "' . $content . '" > config-iso/' . $vm->uuid . '/' . $filename . '.base64';
+                //  Security: $content is always base64 today (every caller base64_encodes it), but this runs in a
+                //  shell on the repository host, so it is escaped instead of trusting the callers.
+                $command = 'echo ' . escapeshellarg($content) . ' > config-iso/' . $vm->uuid . '/' . $filename . '.base64';
                 $command .= PHP_EOL;
                 $command .= 'base64 -d config-iso/' . $vm->uuid . '/' . $filename . '.base64 > config-iso/' . $vm->uuid . '/' . $filename . '';
                 $command .= PHP_EOL;
@@ -731,7 +733,9 @@ class VirtualMachinesXenService extends AbstractXenService
 
             $uploadConfig = function($filename, $content, $vm, $centralRepo) {
                 //  Pushing the user-data file
-                $command = 'echo "' . $content . '" > config-iso/' . $vm->uuid . '/' . $filename . '.base64';
+                //  Security: $content is always base64 today (every caller base64_encodes it), but this runs in a
+                //  shell on the repository host, so it is escaped instead of trusting the callers.
+                $command = 'echo ' . escapeshellarg($content) . ' > config-iso/' . $vm->uuid . '/' . $filename . '.base64';
                 $command .= PHP_EOL;
 
                 //  Decoding the user-data file
