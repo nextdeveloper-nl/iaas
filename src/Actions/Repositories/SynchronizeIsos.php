@@ -95,7 +95,8 @@ class SynchronizeIsos extends AbstractAction
         $dbImage = RepositoryImages::withoutGlobalScope(AuthorizationScope::class)
             ->withoutGlobalScope(HideCloudInitImagesScope::class)
             ->where('iaas_repository_id', $this->model->id)
-            ->where('is_iso', true)
+            // Match on repository + filename only. Filtering on is_iso=true made an image whose
+            // is_iso flag was edited to false look "missing", so every sync created a duplicate row.
             ->where('filename', $file)
             ->first();
 
