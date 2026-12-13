@@ -1262,9 +1262,11 @@ physical interfaces and vlans of compute member');
             }
         }
 
+        //  Security: the repository name and location are not trusted, and this command runs in a
+        //  shell on the compute member, so they are escaped instead of wrapped in double quotes.
         $command = 'xe sr-create content-type=iso type=iso' .
-            ' name-label="ISO on ' . $repo->name . '" device-config:nfsversion=4 device-config:type=nfs_iso' .
-            ' device-config:location=' . $repo->local_ip_addr . ':' . $repo->iso_path .
+            ' name-label=' . escapeshellarg('ISO on ' . $repo->name) . ' device-config:nfsversion=4 device-config:type=nfs_iso' .
+            ' device-config:location=' . escapeshellarg($repo->local_ip_addr . ':' . $repo->iso_path) .
             ' shared=true';
 
         $result = self::performCommand($command, $computeMember);
@@ -1642,7 +1644,8 @@ physical interfaces and vlans of compute member');
             Log::info('[ComputeMembersXenService@deployEventsService] Trying to find the VM with name '
                 . $vmName . ' on compute member: ' . $computeMember->name);
 
-        $command = 'xe vm-list name-label="' . $vmName . '"';
+        //  Security: the VM name is user controlled and this runs in a shell on the compute member.
+        $command = 'xe vm-list name-label=' . escapeshellarg($vmName);
         $result = self::performCommand($command, $computeMember);
         $result = self::parseResult($result['output']);
 
