@@ -43,7 +43,7 @@ return [
     //  you accept that a new toolkit release can start affecting VM builds without a
     //  deliberate version bump / validation step.
     'toolkit'   =>  [
-        'version'   =>  env('TOOLKIT_VERSION', 'v1.7.1'),
+        'version'   =>  env('TOOLKIT_VERSION', 'v1.7.2'),
     ],
 
     'console'   =>  [
