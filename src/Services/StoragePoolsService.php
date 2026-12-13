@@ -4,6 +4,7 @@ namespace NextDeveloper\IAAS\Services;
 
 use NextDeveloper\Commons\Database\Models\Currencies;
 use NextDeveloper\IAAS\Database\Models\StoragePools;
+use NextDeveloper\IAAS\Helpers\StoragePoolVisibilityHelper;
 use NextDeveloper\IAAS\Services\AbstractServices\AbstractStoragePoolsService;
 
 /**
@@ -17,6 +18,29 @@ class StoragePoolsService extends AbstractStoragePoolsService
 {
 
     // EDIT AFTER HERE - WARNING: ABOVE THIS LINE MAY BE REGENERATED AND YOU MAY LOSE CODE
+
+    /**
+     * Only platform staff may publish a pool (is_public). For everybody else the flag is dropped silently,
+     * so a customer cannot expose a pool to all accounts.
+     */
+    public static function create(array $data)
+    {
+        if (!StoragePoolVisibilityHelper::isStaff()) {
+            unset($data['is_public']);
+        }
+
+        return parent::create($data);
+    }
+
+    //  Same restriction as create(): is_public can only be changed by platform staff.
+    public static function update($id, array $data)
+    {
+        if (!StoragePoolVisibilityHelper::isStaff()) {
+            unset($data['is_public']);
+        }
+
+        return parent::update($id, $data);
+    }
 
     public static function getStoragePoolPricing(StoragePools $pool, $gb = 1)
     {

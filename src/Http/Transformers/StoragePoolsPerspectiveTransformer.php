@@ -4,6 +4,7 @@ namespace NextDeveloper\IAAS\Http\Transformers;
 
 use Illuminate\Support\Facades\Cache;
 use NextDeveloper\Commons\Common\Cache\CacheHelper;
+use NextDeveloper\IAAS\Helpers\StoragePoolVisibilityHelper;
 use NextDeveloper\IAAS\Database\Models\StoragePoolsPerspective;
 use NextDeveloper\IAAS\Http\Transformers\AbstractTransformers\AbstractStoragePoolsPerspectiveTransformer;
 
@@ -27,7 +28,8 @@ class StoragePoolsPerspectiveTransformer extends AbstractStoragePoolsPerspective
         );
 
         if($transformed) {
-            return $transformed;
+            //  Cached payload is shared by all callers, so redaction happens per caller on the way out.
+            return StoragePoolVisibilityHelper::redact($transformed, $model->iam_account_id);
         }
 
         $transformed = parent::transform($model);
@@ -37,6 +39,7 @@ class StoragePoolsPerspectiveTransformer extends AbstractStoragePoolsPerspective
             $transformed
         );
 
-        return $transformed;
+        //  Cache keeps the full payload, the caller gets the redacted one.
+        return StoragePoolVisibilityHelper::redact($transformed, $model->iam_account_id);
     }
 }
