@@ -147,7 +147,15 @@ class ConvertToTemplate extends AbstractAction
             'filename'      =>  $templateName . '.pvm',
             'path'          =>  $this->repository->vm_path . '/' . $templateName . '.pvm',
             'default_username'  =>  $this->model->username,
-            'default_password'  =>  !is_null($this->model->password) ?? decrypt($this->model->password),
+            //  The old expression (!is_null(...) ?? decrypt(...)) stored a boolean instead of the password.
+            //  getRawPasswordById() is what the backup and export flows use.
+            'default_password'  =>  VirtualMachinesService::getRawPasswordById($this->model->id),
+            //  is_iso has to be set explicitly: the column defaults to true, which made templates show up
+            //  as ISOs and disappear from the is_iso=false machine image list.
+            'is_iso'    =>  false,
+            //  is_public has to be set explicitly too: it defaults to true, and this image now carries the
+            //  VM credentials, so it must not be public unless somebody makes it public on purpose.
+            'is_public' =>  false,
             'is_virtual_machine_image'     =>  true,
             'os'        =>  $this->model->os,
             'distro'    =>  $this->model->distro,
