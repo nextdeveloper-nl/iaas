@@ -61,6 +61,16 @@ class RepositoryImagesObserver
             new NotAllowedException('You are not allowed to save this record')
         );
 
+        //  Security: an image that was made from a customer's virtual machine (export, backup, template)
+        //  carries that machine's credentials. Whenever such an image is public everybody can read it, so
+        //  the credentials are dropped on every save (creation, or the image being made public later).
+        //  Stock images (ISO sync, marketplace) have no source virtual machine and keep their documented
+        //  default credentials.
+        if ($model->is_public && $model->iaas_virtual_machine_id && $model->default_password) {
+            $model->default_username = null;
+            $model->default_password = null;
+        }
+
         Events::fire('saving:NextDeveloper\IAAS\RepositoryImages', $model);
     }
 
