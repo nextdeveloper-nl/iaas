@@ -17,7 +17,7 @@ class UpdateConfigurationIso extends Command
     /**
      * @var string
      */
-    protected $signature = 'leo:update-configuration-iso {uuid : The UUID of the virtual machine}';
+    protected $signature = 'leo:update-configuration-iso {uuid : The UUID of the virtual machine} {--no-remount : Only rebuild the ISO, do not eject and re-insert the CD}';
 
     /**
      * @var string
@@ -58,6 +58,14 @@ class UpdateConfigurationIso extends Command
             $result = $driver instanceof ConfigurationIsoCapableInterface
                 ? $driver->regenerateConfigurationIso($vm)
                 : VirtualMachinesXenService::updateConfigurationIso($vm);
+
+            //  Rebuilding only replaces the file in the repository; eject and re-insert the CD so
+            //  the VM sees the new disc (same as the RegenerateConfigurationImage action does).
+            if ($result && !$this->option('no-remount')) {
+                $this->line('Ejecting and re-inserting the CD...');
+                VirtualMachinesXenService::remountConfigurationIso($vm);
+                $this->info('CD re-inserted.');
+            }
 
             if ($result) {
                 $this->info('Configuration ISO updated successfully for VM: ' . $vm->name);
