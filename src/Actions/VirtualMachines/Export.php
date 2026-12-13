@@ -17,6 +17,7 @@ use NextDeveloper\IAAS\Services\RepositoryImagesService;
 use NextDeveloper\IAAS\Services\VirtualMachinesService;
 use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
 use NextDeveloper\IAM\Helpers\UserHelper;
+use Illuminate\Support\Facades\Log;
 
 /**
  * This action exports a halted virtual machine to a machine image repository and
@@ -67,8 +68,10 @@ class Export extends AbstractAction
         if(!$this->repository)
             throw new CannotContinueException('The given repository could not be found.');
 
-        if($this->repository->is_public == false && $this->repository->iam_account_id != UserHelper::currentAccount()->id)
-            throw new NotAllowedException('This repository is not public nor its yours. That is why' .
+        //  Security: a public repository is readable by everyone, it must not be writable by everyone.
+        //  Exports are only allowed into repositories owned by the current account.
+        if($this->repository->iam_account_id != UserHelper::currentAccount()->id)
+            throw new NotAllowedException('This repository does not belong to your account. That is why' .
                 ' you cannot export the virtual machine to this repository as a machine image.');
 
         if($this->model->status != 'halted')
@@ -161,16 +164,19 @@ class Export extends AbstractAction
 
             $this->setProgress(80, 'Registering the machine image in the repository list.');
 
+            $isPublic = (bool) ($this->params['is_public'] ?? false);
+
             //  This is what makes the export show up in the machine image repository list.
             $image = RepositoryImagesService::create([
                 'name'                  =>  $this->params['name'] ?? $this->model->name,
                 'description'           =>  $this->model->description,
                 'filename'              =>  $exportedUuid . '.pvm',
                 'path'                  =>  $this->repository->vm_path . '/' . $exportedUuid . '.pvm',
-                'default_username'     =>  $this->model->username,
-                'default_password'     =>  VirtualMachinesService::getRawPasswordById($this->model->id),
+                //  Security: never copy the VM credentials into a public image, everyone could read them.
+                'default_username'     =>  $isPublic ? null : $this->model->username,
+                'default_password'     =>  $isPublic ? null : VirtualMachinesService::getRawPasswordById($this->model->id),
                 'is_virtual_machine_image'  =>  true,
-                'is_public'             =>  $this->params['is_public'] ?? false,
+                'is_public'             =>  $isPublic,
                 'os'                    =>  $this->model->os,
                 'distro'                =>  $this->model->distro,
                 'version'               =>  $this->model->version,
@@ -190,7 +196,9 @@ class Export extends AbstractAction
             //  Never leave the repository mounted on the compute member if the export blows up.
             $this->unmountRepository($provisioningDriver);
             Events::fire('export-failed:NextDeveloper\IAAS\VirtualMachines', $this->model);
-            $this->setFinishedWithError('Export failed: ' . $e->getMessage());
+            //  Security: the full exception goes to the log only, the user gets a generic message.
+            Log::error('[Export] Export of VM ' . $this->model->uuid . ' failed: ' . $e->getMessage(), ['exception' => $e]);
+            $this->setFinishedWithError('Export failed. Please contact support if this keeps happening.');
             return;
         }
 
