@@ -153,7 +153,9 @@ class XenServer82SshDriver implements
         $vm->update([
             'status'            =>  $params['power-state'],
             'cpu'               =>  $params['VCPUs-max'] ?? $vm->cpu,
-            'ram'               =>  isset($params['memory-static-max']) ? $params['memory-static-max'] / 1024 / 1024 / 1024 : $vm->ram,
+            //  iaas_virtual_machines.ram is in MB (integer column). memory-static-max is bytes, so divide by
+            //  1024 twice only. Dividing three times wrote GB (8) and the transformer showed 8/1024 = 0.0078125 GB.
+            'ram'               =>  isset($params['memory-static-max']) ? (int) round($params['memory-static-max'] / 1024 / 1024) : $vm->ram,
             'is_snapshot'       =>  ($params['is-a-snapshot'] ?? 'false') === 'true',
             'domain_type'       =>  ($params['hvm'] ?? 'false') === 'true' ? 'HVM' : 'PV',
             'hypervisor_data'   =>  $params,
