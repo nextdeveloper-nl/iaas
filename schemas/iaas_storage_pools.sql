@@ -17,5 +17,6 @@ CREATE TABLE iaas_storage_pools (
     storage_pool_type   text, -- [ro]
     iaas_datacenter_id  bigint,
     price_pergb_month   numeric(4,4),
+    is_public           boolean NOT NULL DEFAULT false, -- public pools are visible to every account
     CONSTRAINT iaas_storage_pools_pkey PRIMARY KEY (id)
 );

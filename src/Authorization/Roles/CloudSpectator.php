@@ -104,6 +104,7 @@ class CloudSpectator extends AbstractRole implements IAuthorizationRole, RoleToE
             'iaas_compute_pools:read',
             'iaas_network_pools:read',
             'iaas_storage_pools:read',
+            'iaas_storage_pools_perspective:read',
             'iaas_storage_volumes:read',
             'iaas_networks:read',
             'iaas_virtual_machines_perspective:read',

@@ -23,6 +23,7 @@ use NextDeveloper\Commons\Database\Traits\HasObject;
  * @property string $name
  * @property $price_pergb
  * @property boolean $is_active
+ * @property boolean $is_public
  * @property string $currency
  * @property string $datacenter
  * @property string $cloud_node
@@ -58,6 +59,7 @@ class StoragePoolsPerspective extends Model
             'name',
             'price_pergb',
             'is_active',
+            'is_public',
             'currency',
             'datacenter',
             'cloud_node',
@@ -95,6 +97,7 @@ class StoragePoolsPerspective extends Model
     'id' => 'integer',
     'name' => 'string',
     'is_active' => 'boolean',
+    'is_public' => 'boolean',
     'currency' => 'string',
     'datacenter' => 'string',
     'cloud_node' => 'string',

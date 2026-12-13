@@ -23,6 +23,7 @@ use NextDeveloper\Commons\Database\Traits\HasObject;
  * @property string $name
  * @property $price_pergb
  * @property boolean $is_active
+ * @property boolean $is_public
  * @property integer $iaas_cloud_node_id
  * @property integer $iam_account_id
  * @property integer $iam_user_id
@@ -54,6 +55,7 @@ class StoragePools extends Model
             'name',
             'price_pergb',
             'is_active',
+            'is_public',
             'iaas_cloud_node_id',
             'iam_account_id',
             'iam_user_id',
@@ -87,6 +89,7 @@ class StoragePools extends Model
     'id' => 'integer',
     'name' => 'string',
     'is_active' => 'boolean',
+    'is_public' => 'boolean',
     'iaas_cloud_node_id' => 'integer',
     'tags' => \NextDeveloper\Commons\Database\Casts\TextArray::class,
     'common_currency_id' => 'integer',

@@ -63,6 +63,7 @@ class AbstractStoragePoolsPerspectiveTransformer extends AbstractTransformer
             'name'  =>  $model->name,
             'price_pergb'  =>  $model->price_pergb,
             'is_active'  =>  $model->is_active,
+            'is_public'  =>  $model->is_public,
             'currency'  =>  $model->currency,
             'datacenter'  =>  $model->datacenter,
             'cloud_node'  =>  $model->cloud_node,

@@ -79,6 +79,20 @@ class StoragePoolsPerspectiveQueryFilter extends AbstractQueryFilter
     }
 
 
+    /**
+     * Filter by is_public: public pools are visible to every account (see the role scopes).
+     */
+    public function isPublic($value)
+    {
+        return $this->builder->where('is_public', $value);
+    }
+
+    //  This is an alias function of isPublic
+    public function is_public($value)
+    {
+        return $this->isPublic($value);
+    }
+
     public function isActive($value)
     {
         return $this->builder->where('is_active', $value);

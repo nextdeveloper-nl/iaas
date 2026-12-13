@@ -1,5 +1,5 @@
 -- PostgreSQL
--- VIEW (read-only; re-run this file with CREATE OR REPLACE VIEW whenever the SELECT needs to change)
+-- VIEW (read-only; is_public is last on purpose: CREATE OR REPLACE VIEW only allows appending new columns; re-run this file with CREATE OR REPLACE VIEW whenever the SELECT needs to change)
 
 CREATE OR REPLACE VIEW iaas_storage_pools_perspective AS
 SELECT sp.id,
@@ -21,7 +21,8 @@ SELECT sp.id,
     COALESCE(v.virtual_allocation, 0::numeric) AS virtual_allocation,
     sp.created_at,
     sp.updated_at,
-    sp.deleted_at
+    sp.deleted_at,
+    sp.is_public
    FROM iaas_storage_pools sp
      LEFT JOIN ( SELECT iaas_storage_volumes.iaas_storage_pool_id,
             sum(iaas_storage_volumes.total_hdd) AS total_hdd,

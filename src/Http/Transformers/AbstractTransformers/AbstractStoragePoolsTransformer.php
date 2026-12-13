@@ -66,6 +66,7 @@ class AbstractStoragePoolsTransformer extends AbstractTransformer
             'name'  =>  $model->name,
             'price_pergb'  =>  $model->price_pergb,
             'is_active'  =>  $model->is_active,
+            'is_public'  =>  $model->is_public,
             'iaas_cloud_node_id'  =>  $iaasCloudNodeId ? $iaasCloudNodeId->uuid : null,
             'iam_account_id'  =>  $iamAccountId ? $iamAccountId->uuid : null,
             'iam_user_id'  =>  $iamUserId ? $iamUserId->uuid : null,

@@ -16,6 +16,7 @@ class StoragePoolsUpdateRequest extends AbstractFormRequest
             'name' => 'nullable|string',
         'price_pergb' => '',
         'is_active' => 'boolean',
+        'is_public' => 'boolean',
         'iaas_cloud_node_id' => 'nullable|exists:iaas_cloud_nodes,uuid|uuid',
         'tags' => '',
         'common_currency_id' => 'nullable|exists:common_currencies,uuid|uuid',
