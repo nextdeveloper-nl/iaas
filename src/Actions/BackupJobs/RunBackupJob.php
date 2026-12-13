@@ -391,7 +391,8 @@ class RunBackupJob extends AbstractAction
                 'path'                  =>  $exportPath,
                 'is_iso'                =>  false,
                 'is_public'             =>  false,
-                'ram'                   =>  $vm->ram,
+                //  VirtualMachines.ram is stored in MB, but the image ram is in GB.
+                'ram'                   =>  max(1, (int) round($vm->ram / 1024)),
                 'cpu'                   =>  $vm->cpu,
                 'default_username'  =>  $vm->username,
                 'default_password'  =>  VirtualMachinesService::getRawPasswordById($vm->id),

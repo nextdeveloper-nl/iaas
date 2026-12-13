@@ -158,7 +158,8 @@ class ConvertToTemplate extends AbstractAction
             ],
             'iaas_repository_id'    =>  $this->repository->id,
             'cpu'   =>  $this->model->cpu,
-            'ram'   =>  $this->model->ram,
+            //  VirtualMachines.ram is stored in MB, but the image ram is in GB.
+            'ram'   =>  max(1, (int) round($this->model->ram / 1024)),
             'iaas_virtual_machine_id'   =>  $this->model->id,
         ]);
 
