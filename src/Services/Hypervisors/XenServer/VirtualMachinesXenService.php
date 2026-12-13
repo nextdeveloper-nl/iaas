@@ -172,7 +172,9 @@ class VirtualMachinesXenService extends AbstractXenService
          * Take the virtual machine name from hypervisor and then use that name in take snapshot command
          */
 
-        $command = 'xe vm-snapshot vm="' . $vm->hypervisor_data['name-label'] . '" new-name-label=' . $name;
+        //  Security: the name-label is the user controlled VM name and these commands run in a shell on
+        //  the compute member, so every interpolated value is escaped instead of wrapped in quotes.
+        $command = 'xe vm-snapshot vm=' . escapeshellarg($vm->hypervisor_data['name-label']) . ' new-name-label=' . escapeshellarg($name);
         $result = self::performCommand($command, $computeMember);
 
         return $result;
@@ -226,7 +228,7 @@ class VirtualMachinesXenService extends AbstractXenService
                 ' VM (' . $vm->name . '/' . $vm->uuid . ') from the compute' .
                 ' member (' . $computeMember->name . '/' . $computeMember->uuid . ')');
 
-        $command = 'xe vm-clone vm="' . $vm->hypervisor_data['name-label'] . '" new-name-label=cloned-' . $vm->uuid;
+        $command = 'xe vm-clone vm=' . escapeshellarg($vm->hypervisor_data['name-label']) . ' new-name-label=cloned-' . $vm->uuid;
         $result = self::performCommand($command, $computeMember);
 
         return $result;
@@ -410,7 +412,7 @@ class VirtualMachinesXenService extends AbstractXenService
         $command = 'xe sr-scan uuid=' . $storageVolume->hypervisor_uuid;
         self::performCommand($command, $computeMember);
 
-        $command = 'xe vm-cd-insert vm="' . $vm->hypervisor_data['name-label'] . '" cd-name=' . $image->filename;
+        $command = 'xe vm-cd-insert vm=' . escapeshellarg($vm->hypervisor_data['name-label']) . ' cd-name=' . escapeshellarg($image->filename);
 
         if (config('leo.debug.iaas.compute_members'))
             Log::debug('[VirtualMachinesXenService@mountCD] Mount command: ' . $command);
@@ -420,7 +422,7 @@ class VirtualMachinesXenService extends AbstractXenService
         if($result['output'] == '') {
             //  This means that we dont have CD mounted on the server. We will mount a cdrom with device number default 3
             //  If we make it 255, older operating systems does not see the CDROM
-            $command = 'xe vm-cd-add vm="' . $vm->hypervisor_data['name-label'] . '" cd-name=' . $image->filename . ' device=3';
+            $command = 'xe vm-cd-add vm=' . escapeshellarg($vm->hypervisor_data['name-label']) . ' cd-name=' . escapeshellarg($image->filename) . ' device=3';
 
             if (config('leo.debug.iaas.compute_members'))
                 Log::debug('[VirtualMachinesXenService@mountCD] Mount command: ' . $command);
@@ -439,7 +441,7 @@ class VirtualMachinesXenService extends AbstractXenService
             Log::debug('[VirtualMachinesXenService@mountCD] Mount command result: ' .
                 json_encode($command));
 
-        $checkCommand = 'xe vm-cd-list vm="' . $vm->hypervisor_data['name-label'] . '"';
+        $checkCommand = 'xe vm-cd-list vm=' . escapeshellarg($vm->hypervisor_data['name-label']);
         $command = self::performCommand($checkCommand, $computeMember);
         $result = self::parseListResult($command['output']);
 
@@ -525,10 +527,10 @@ class VirtualMachinesXenService extends AbstractXenService
             ->where('id', $vm->iaas_compute_member_id)
             ->first();
 
-        $command = 'xe vm-cd-eject vm="' . $vm->hypervisor_data['name-label'] . '"';
+        $command = 'xe vm-cd-eject vm=' . escapeshellarg($vm->hypervisor_data['name-label']);
         $command = self::performCommand($command, $computeMember);
 
-        $checkCommand = 'xe vm-cd-list vm="' . $vm->hypervisor_data['name-label'] . '"';
+        $checkCommand = 'xe vm-cd-list vm=' . escapeshellarg($vm->hypervisor_data['name-label']);
         $command = self::performCommand($checkCommand, $computeMember);
         $result = self::parseListResult($command['output']);
 
