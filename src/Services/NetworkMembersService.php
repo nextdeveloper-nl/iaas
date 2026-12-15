@@ -11,6 +11,7 @@ use NextDeveloper\IAAS\Database\Models\Networks;
 use NextDeveloper\IAAS\Database\Models\VirtualNetworkCards;
 use NextDeveloper\IAAS\Services\AbstractServices\AbstractNetworkMembersService;
 use NextDeveloper\IAAS\Services\Switches\DellS6100;
+use NextDeveloper\IAAS\Services\Switches\S4412ON;
 use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
 
 /**
@@ -201,6 +202,10 @@ class NetworkMembersService extends AbstractNetworkMembersService
                 case 'dells6100':
                     $arpRecords = DellS6100::getArp($switch, $interface);
                     break;
+                //  Dell S4412ON: same commands as S6100, own class
+                case 's4412on':
+                    $arpRecords = S4412ON::getArp($switch, $interface);
+                    break;
                 default:
                     $report('Switch type "' . $switch->switch_type . '" is not supported for arp collection');
             }
@@ -233,6 +238,10 @@ class NetworkMembersService extends AbstractNetworkMembersService
         switch ($switch->switch_type) {
             case 'dells6100':
                 $vlanInterfaceNames = DellS6100::getVlans($switch);
+                break;
+            //  Dell S4412ON: same commands as S6100, own class
+            case 's4412on':
+                $vlanInterfaceNames = S4412ON::getVlans($switch);
                 break;
             default:
                 $report('Switch type "' . $switch->switch_type . '" is not supported for vlan discovery');

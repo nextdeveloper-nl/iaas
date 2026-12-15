@@ -11,6 +11,7 @@ use NextDeveloper\IAAS\Database\Models\NetworkMembers;
 use NextDeveloper\IAAS\Database\Models\Networks;
 use NextDeveloper\IAAS\Services\GatewaysService;
 use NextDeveloper\IAAS\Services\Switches\DellS6100;
+use NextDeveloper\IAAS\Services\Switches\S4412ON;
 use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
 
 /**
@@ -48,6 +49,10 @@ class Create extends AbstractAction
             switch ($member->switch_type) {
                 case 'dells6100':
                     DellS6100::addNetworkToSwitch($this->model, $member);
+                    break;
+                //  Dell S4412ON: same commands as S6100, own class
+                case 's4412on':
+                    S4412ON::addNetworkToSwitch($this->model, $member);
                     break;
                 case 'ovs':
                 default:

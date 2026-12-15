@@ -11,6 +11,7 @@ use NextDeveloper\IAAS\Database\Models\NetworkPools;
 use NextDeveloper\IAAS\Database\Models\Networks;
 use NextDeveloper\IAAS\Services\NetworksService;
 use NextDeveloper\IAAS\Services\Switches\DellS6100;
+use NextDeveloper\IAAS\Services\Switches\S4412ON;
 use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
 
 /**
@@ -61,6 +62,10 @@ class Initiate extends AbstractAction
         switch ($switchType) {
             case 'dells6100':
                 $interfaces = DellS6100::getInterfaces($this->model);
+                break;
+            //  Dell S4412ON: same commands as S6100, own class
+            case 's4412on':
+                $interfaces = S4412ON::getInterfaces($this->model);
                 break;
         }
 
@@ -143,6 +148,10 @@ class Initiate extends AbstractAction
             switch ($this->model->switch_type) {
                 case 'dells6100':
                     $configuration = DellS6100::getInterfaceConfiguration($interfaces[$i]);
+                    break;
+                //  Dell S4412ON: same commands as S6100, own class
+                case 's4412on':
+                    $configuration = S4412ON::getInterfaceConfiguration($interfaces[$i]);
                     break;
             }
 

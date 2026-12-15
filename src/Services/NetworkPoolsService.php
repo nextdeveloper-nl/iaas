@@ -10,6 +10,7 @@ use NextDeveloper\IAAS\Database\Models\Networks;
 use NextDeveloper\IAAS\Exceptions\CannotFindAvailableResourceException;
 use NextDeveloper\IAAS\Services\AbstractServices\AbstractNetworkPoolsService;
 use NextDeveloper\IAAS\Services\Switches\DellS6100;
+use NextDeveloper\IAAS\Services\Switches\S4412ON;
 use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
 
 /**
@@ -74,6 +75,10 @@ class NetworkPoolsService extends AbstractNetworkPoolsService
             switch($rootSwitch->switch_type) {
                 case 'dells6100':
                     return DellS6100::isVlanExists($rootSwitch, $vlan);
+                    break;
+                //  Dell S4412ON: same commands as S6100, own class
+                case 's4412on':
+                    return S4412ON::isVlanExists($rootSwitch, $vlan);
                     break;
             }
         }

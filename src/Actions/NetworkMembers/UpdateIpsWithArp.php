@@ -10,6 +10,7 @@ use NextDeveloper\IAAS\Database\Models\NetworkMembers;
 use NextDeveloper\IAAS\Database\Models\NetworkMembersInterfaces;
 use NextDeveloper\IAAS\Database\Models\VirtualNetworkCards;
 use NextDeveloper\IAAS\Services\Switches\DellS6100;
+use NextDeveloper\IAAS\Services\Switches\S4412ON;
 use NextDeveloper\IAM\Database\Models\Accounts;
 use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
 
@@ -53,6 +54,10 @@ class UpdateIpsWithArp extends AbstractAction
             switch ($this->model->switch_type) {
                 case 'dells6100':
                     $arpRecords = DellS6100::getArp($this->model, $interface);
+                    break;
+                //  Dell S4412ON: same commands as S6100, own class
+                case 's4412on':
+                    $arpRecords = S4412ON::getArp($this->model, $interface);
                     break;
             }
 
