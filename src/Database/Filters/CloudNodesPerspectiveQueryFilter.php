@@ -35,6 +35,47 @@ class CloudNodesPerspectiveQueryFilter extends AbstractQueryFilter
         return $this->datacenterName($value);
     }
 
+    // leo4#1545: filters for the cloud infrastructure page
+    public function datacenterId($value)
+    {
+        return $this->builder->where('datacenter_id', '=', $value);
+    }
+
+    public function datacenter_id($value)
+    {
+        return $this->datacenterId($value);
+    }
+
+    public function platform($value)
+    {
+        return $this->builder->where('platform', 'ilike', '%' . $value . '%');
+    }
+
+    public function provider($value)
+    {
+        return $this->builder->where('provider', 'ilike', '%' . $value . '%');
+    }
+
+    public function connectionState($value)
+    {
+        return $this->builder->where('connection_state', '=', $value);
+    }
+
+    public function connection_state($value)
+    {
+        return $this->connectionState($value);
+    }
+
+    public function isProviderCloud($value)
+    {
+        return $this->builder->where('is_provider_cloud', filter_var($value, FILTER_VALIDATE_BOOLEAN));
+    }
+
+    public function is_provider_cloud($value)
+    {
+        return $this->isProviderCloud($value);
+    }
+
     public function maintainer($value)
     {
         return $this->builder->where('maintainer', 'ilike', '%' . $value . '%');

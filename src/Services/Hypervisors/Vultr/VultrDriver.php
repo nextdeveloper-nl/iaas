@@ -181,12 +181,18 @@ class VultrDriver implements VirtualMachineAdapterInterface, HostSyncInterface, 
         $computePool = ComputePools::withoutGlobalScopes()->where('id', $computeMember->iaas_compute_pool_id)->first();
         $cloudNode = CloudNodes::withoutGlobalScopes()->where('id', $computePool->iaas_cloud_node_id)->first();
 
+        //  Mark the node as syncing so the cloud-nodes-perspective connection_state shows "syncing".
+        $cloudNode->updateQuietly([
+            'cloud_state' => array_merge($cloudNode->cloud_state ?? [], ['syncing' => true, 'syncing_at' => now()->toIso8601String()]),
+        ]);
+
         try {
             $instances = VultrApiClient::forCloudNode($cloudNode)->listInstances();
         } catch (VultrApiException $e) {
             //  Surface the failure (revoked key, rate limit...) on the node so the panel can show it.
             $cloudNode->updateQuietly([
                 'cloud_state' => array_merge($cloudNode->cloud_state ?? [], [
+                    'syncing'             => false,
                     'last_error'          => $e->getMessage(),
                     'last_error_at'       => now()->toIso8601String(),
                     'credentials_invalid' => $e->isAuthError(),
@@ -246,6 +252,7 @@ class VultrDriver implements VirtualMachineAdapterInterface, HostSyncInterface, 
 
         $cloudNode->updateQuietly([
             'cloud_state' => array_merge($cloudNode->cloud_state ?? [], [
+                'syncing'        => false,
                 'last_synced_at' => now()->toIso8601String(),
                 'last_error'     => null,
                 'credentials_invalid' => false,
