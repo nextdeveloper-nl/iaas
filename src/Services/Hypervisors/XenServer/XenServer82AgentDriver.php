@@ -7,6 +7,7 @@ use NextDeveloper\IAAS\Contracts\ConsoleCapableInterface;
 use NextDeveloper\IAAS\Contracts\DiskCapableInterface;
 use NextDeveloper\IAAS\Contracts\EventTranslatorCapableInterface;
 use NextDeveloper\IAAS\Contracts\HostSyncInterface;
+use NextDeveloper\IAAS\Services\CloudNodeSyncStateService;
 use NextDeveloper\IAAS\Contracts\NetworkCapableInterface;
 use NextDeveloper\IAAS\Contracts\ProvisioningCapableInterface;
 use NextDeveloper\IAAS\Contracts\ResizeCapableInterface;
@@ -489,7 +490,11 @@ class XenServer82AgentDriver implements
 
     public function syncVirtualMachines(ComputeMembers $computeMember): ComputeMembers
     {
-        return VirtualMachineAgentSyncService::syncVirtualMachines($computeMember);
+        //  Record syncing / last_synced_at / last_error on the cloud node (leo4#1545 follow-up).
+        return CloudNodeSyncStateService::track(
+            $computeMember,
+            fn () => VirtualMachineAgentSyncService::syncVirtualMachines($computeMember)
+        );
     }
 
     public function syncStorageVolumeDisks(ComputeMembers $computeMember, StorageVolumes $volume): StorageVolumes

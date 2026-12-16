@@ -20,6 +20,7 @@ use Illuminate\Support\Str;
 use NextDeveloper\Commons\Helpers\StateHelper;
 use NextDeveloper\IAAS\Actions\VirtualNetworkCards\Attach;
 use NextDeveloper\IAAS\Database\Models\CloudNodes;
+use NextDeveloper\IAAS\Services\CloudNodeSyncStateService;
 use NextDeveloper\IAAS\Database\Models\ComputeMemberNetworkInterfaces;
 use NextDeveloper\IAAS\Database\Models\ComputeMembers;
 use NextDeveloper\IAAS\Database\Models\ComputeMemberStorageVolumes;
@@ -524,6 +525,15 @@ class XenServer82SshDriver implements
     }
 
     public function syncVirtualMachines(ComputeMembers $computeMember): ComputeMembers
+    {
+        //  Record syncing / last_synced_at / last_error on the cloud node (leo4#1545 follow-up).
+        return CloudNodeSyncStateService::track(
+            $computeMember,
+            fn () => $this->syncVirtualMachinesFromHost($computeMember)
+        );
+    }
+
+    private function syncVirtualMachinesFromHost(ComputeMembers $computeMember): ComputeMembers
     {
         $virtualMachines = ComputeMemberXenService::getListOfVirtualMachines($computeMember);
 
