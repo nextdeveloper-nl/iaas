@@ -398,6 +398,15 @@ Route::prefix('iaas')->group(
             }
         );
 
+        //  Bring-your-own DigitalOcean API token (read-only). Same ordering rule as Vultr above.
+        Route::prefix('cloud-nodes/digitalocean')->group(
+            function () {
+                Route::post('/locations', 'CloudNodes\DigitalOceanCloudNodesController@locations');
+                Route::post('/connect', 'CloudNodes\DigitalOceanCloudNodesController@connect');
+                Route::delete('/{iaas_cloud_nodes}', 'CloudNodes\DigitalOceanCloudNodesController@disconnect');
+            }
+        );
+
         Route::prefix('cloud-nodes')->group(
             function () {
                 Route::get('/', 'CloudNodes\CloudNodesController@index');

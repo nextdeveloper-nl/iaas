@@ -1,5 +1,6 @@
 <?php
 
+use NextDeveloper\IAAS\Services\Hypervisors\DigitalOcean\DigitalOceanDriver;
 use NextDeveloper\IAAS\Services\Hypervisors\Hetzner\HetznerDriver;
 use NextDeveloper\IAAS\Services\Hypervisors\Vultr\VultrDriver;
 use NextDeveloper\IAAS\Services\Hypervisors\XenServer\XenServer82AgentDriver;
@@ -41,6 +42,10 @@ return [
         //  Customer-owned Hetzner Cloud project (bring-your-own API token, REST only, read-only, no host).
         'hetzner-api' => [
             'driver' => HetznerDriver::class,
+        ],
+        //  Customer-owned DigitalOcean account (bring-your-own API token, REST only, read-only, no host).
+        'digitalocean-api' => [
+            'driver' => DigitalOceanDriver::class,
         ],
         //  HTTPS agent transport (opt-in per pool by setting ComputePools.virtualization to one
         //  of these, and per host via management_data.http_agent.enabled). No existing row uses
