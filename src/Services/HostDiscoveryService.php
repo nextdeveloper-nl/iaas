@@ -71,6 +71,9 @@ class HostDiscoveryService
         $username = $input['ssh_username'];
         $password = $input['ssh_password'];
         $pin      = $input['expected_host_key_fingerprint'] ?? null;
+        //  Pins for the other pool members, keyed by their ip_addr. When ANY member pin is supplied the
+        //  password is only sent to members that have a matching pin (see the loop below).
+        $memberPins = array_filter((array) ($input['expected_member_fingerprints'] ?? []), 'is_string');
         $started  = microtime(true);
 
         //  Security: resolve the name ONCE and connect to that IP (DNS rebinding cannot swap the
@@ -89,6 +92,8 @@ class HostDiscoveryService
                 if (self::sameHost($host, $address, $ip)) {
                     $host['disks']                = self::listDisks($ssh);
                     $host['host_key_fingerprint'] = $fingerprint;
+                    //  open() only returns when a supplied pin matched, so verified == pin was supplied.
+                    $host['host_key_verified']    = (bool) $pin;
                     continue;
                 }
 
@@ -103,14 +108,28 @@ class HostDiscoveryService
                     continue;
                 }
 
+                //  Security: in pin mode a member without a pin never receives the password.
+                $memberPin = $memberPins[$memberIp] ?? null;
+
+                if ($memberPins && !$memberPin) {
+                    $host['disks'] = null;
+                    continue;
+                }
+
+                $memberKey = null;
+
                 try {
-                    $memberKey                    = null;
-                    $member                       = self::open($memberIp, $port, $username, $password, self::MEMBER_TIMEOUT, false, null, $memberKey);
+                    $member                       = self::open($memberIp, $port, $username, $password, self::MEMBER_TIMEOUT, false, $memberPin, $memberKey);
                     $host['disks']                = self::listDisks($member);
                     $host['host_key_fingerprint'] = $memberKey;
+                    //  Verified only when the operator pinned this member and the key matched; otherwise
+                    //  the fingerprint is a first-use (TOFU) value to be confirmed, not a verified one.
+                    $host['host_key_verified']    = (bool) $memberPin;
                     $member->disconnect();
                 } catch (HostDiscoveryException $e) {
-                    $host['disks'] = null;
+                    //  Still report the key we saw (e.g. on a mismatch) so the panel can show it.
+                    $host['host_key_fingerprint'] = $memberKey;
+                    $host['disks']                = null;
                 }
             }
             unset($host);
@@ -259,18 +278,46 @@ class HostDiscoveryService
 
         $packed = inet_pton($ip);
 
-        //  multicast: 224/4 and ff00::/8
-        if (strlen($packed) === 4 && (ord($packed[0]) & 0xF0) === 0xE0) {
+        if ($packed === false) {
             return false;
         }
 
-        if (strlen($packed) === 16 && ord($packed[0]) === 0xFF) {
+        if (strlen($packed) === 4) {
+            $long = ip2long($ip);
+
+            //  multicast 224/4, CGNAT 100.64/10, IETF protocol assignments 192.0.0/24
+            return (ord($packed[0]) & 0xF0) !== 0xE0
+                && ($long & 0xFFC00000) !== ip2long('100.64.0.0')
+                && ($long & 0xFFFFFF00) !== ip2long('192.0.0.0');
+        }
+
+        //  IPv6: multicast ff00::/8
+        if (ord($packed[0]) === 0xFF) {
             return false;
         }
 
-        //  IPv4-mapped IPv6 (::ffff:a.b.c.d) must pass the IPv4 rules for the embedded address.
-        if (strlen($packed) === 16 && substr($packed, 0, 12) === str_repeat("\0", 10) . "\xff\xff") {
-            return self::isAllowedIp(inet_ntop(substr($packed, 12)));
+        //  fd00:ec2::/64 (AWS IPv6 metadata)
+        if (substr($packed, 0, 8) === "\xfd\x00\x0e\xc2\x00\x00\x00\x00") {
+            return false;
+        }
+
+        //  Teredo 2001::/32 and NAT64 local-use 64:ff9b:1::/48: tunnels to arbitrary IPv4 hosts, refused.
+        if (substr($packed, 0, 4) === "\x20\x01\x00\x00" || substr($packed, 0, 6) === "\x00\x64\xff\x9b\x00\x01") {
+            return false;
+        }
+
+        //  Addresses that embed an IPv4 address must pass the IPv4 rules for the embedded one:
+        //  IPv4-mapped ::ffff:0:0/96, IPv4-compatible ::/96, NAT64 64:ff9b::/96, 6to4 2002::/16.
+        $zeros10 = str_repeat("\0", 10);
+
+        if (substr($packed, 0, 12) === $zeros10 . "\xff\xff"
+            || substr($packed, 0, 12) === str_repeat("\0", 12)
+            || substr($packed, 0, 12) === "\x00\x64\xff\x9b" . str_repeat("\0", 8)) {
+            return self::isAllowedIp(inet_ntop(substr($packed, 12, 4)));
+        }
+
+        if (substr($packed, 0, 2) === "\x20\x02") {
+            return self::isAllowedIp(inet_ntop(substr($packed, 2, 4)));
         }
 
         return true;
@@ -339,6 +386,7 @@ class HostDiscoveryService
                 'ram'            => isset($entry['memory-total']) ? (int) round(((float) $entry['memory-total']) / 1024 / 1024 / 1024) : null,
                 'disks'          => [],
                 'host_key_fingerprint' => null,
+                'host_key_verified'    => false,
                 'is_pool_master' => $masterUuid !== '' && $entry['uuid'] === $masterUuid,
             ];
         }

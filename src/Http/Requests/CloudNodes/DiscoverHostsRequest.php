@@ -25,6 +25,10 @@ class DiscoverHostsRequest extends AbstractFormRequest
             //  Optional pin: a host_key_fingerprint returned by an earlier discovery. When sent, the
             //  password is only transmitted if the host presents exactly this key.
             'expected_host_key_fingerprint' => 'nullable|string|max:255',
+            //  Optional pins for the other pool members, keyed by member ip_addr:
+            //  { "10.0.0.2": "SHA256:...", ... }. See HostDiscoveryService.
+            'expected_member_fingerprints'   => 'nullable|array',
+            'expected_member_fingerprints.*' => 'string|max:255',
         ];
     }
 }
