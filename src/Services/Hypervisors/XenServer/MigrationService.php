@@ -1486,6 +1486,9 @@ class MigrationService implements MigrationInterface
             'iam_account_id', 'iam_user_id',
         ]);
 
+        // The VM model encrypts password on write, so the clone needs the plaintext, not the stored ciphertext.
+        $vmFields['password'] = $vm->password ? VirtualMachinesService::getRawPassword($vm) : null;
+
         $existingFeatures = is_array($vm->features)
             ? $vm->features
             : (json_decode($vm->features ?? '{}', true) ?? []);

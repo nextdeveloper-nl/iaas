@@ -1298,6 +1298,8 @@ class LocalDiskMigrationService implements MigrationInterface
                 'iam_account_id', 'iam_user_id',
             ]),
             [
+                // The VM model encrypts password on write, so the clone needs the plaintext, not the stored ciphertext.
+                'password'                    => $vm->password ? VirtualMachinesService::getRawPassword($vm) : null,
                 // VirtualMachinesService::create() takes ram in GB and stores MB, but the old VM's ram is already MB:
                 // passing it as-is would multiply by 1024 again (4096 MB became 4194304 MB). Whole GB go in as GB, the rest as 'NNNmb'.
                 'ram'                          => ($vm->ram % 1024 === 0) ? intdiv((int) $vm->ram, 1024) : ((int) $vm->ram . 'mb'),

@@ -360,10 +360,11 @@ class VirtualMachines extends Model
 
     /**
      * Encrypt the VM password on write so it never sits in the DB as plaintext.
-     * Idempotent: a value that is already a valid encrypted payload (e.g. copied from
-     * another VM/backup, or re-saved by VirtualMachinesService::getRawPassword) is kept
-     * as is, so we never double-encrypt. Reads stay raw; use
-     * VirtualMachinesService::getRawPassword() to get the plaintext.
+     * ALWAYS encrypts: a client-supplied value is never trusted to already be ciphertext
+     * (otherwise someone could paste another VM's ciphertext and have it decrypted back
+     * to them through the password reveal endpoint). Trusted copy flows (migrations,
+     * getRawPassword self-heal) must pass the plaintext via
+     * VirtualMachinesService::getRawPassword(). Reads stay raw.
      */
     protected function password(): \Illuminate\Database\Eloquent\Casts\Attribute
     {
@@ -373,13 +374,7 @@ class VirtualMachines extends Model
                     return null;
                 }
 
-                try {
-                    decrypt($value);
-
-                    return $value;
-                } catch (\Illuminate\Contracts\Encryption\DecryptException $e) {
-                    return encrypt($value);
-                }
+                return encrypt($value);
             },
         );
     }

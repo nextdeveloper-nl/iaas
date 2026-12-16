@@ -575,7 +575,8 @@ class VirtualMachinesService extends AbstractVirtualMachinesService
 
                 UserHelper::runAsAdmin(function () use ($vm, $rawPassword) {
                     $vm->update([
-                        'password' => encrypt($rawPassword)
+                        // Model setter encrypts; pass plaintext (not encrypt()) to avoid double encryption.
+                        'password' => $rawPassword
                     ]);
                 });
 
