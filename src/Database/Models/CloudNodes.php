@@ -37,6 +37,8 @@ use NextDeveloper\Commons\Database\Traits\HasObject;
  * @property \Carbon\Carbon $deleted_at
  * @property string $default_backup_path
  * @property integer $backup_repository_id
+ * @property array $credentials
+ * @property array $cloud_state
  */
 class CloudNodes extends Model
 {
@@ -53,6 +55,9 @@ class CloudNodes extends Model
      */
     protected $guarded = [];
 
+    //  Never serialize provider credentials (API keys) into any array/JSON output.
+    protected $hidden = ['credentials'];
+
     protected $fillable = [
             'name',
             'slug',
@@ -68,6 +73,8 @@ class CloudNodes extends Model
             'tags',
             'default_backup_path',
             'backup_repository_id',
+            'credentials',
+            'cloud_state',
     ];
 
     /**
@@ -106,6 +113,10 @@ class CloudNodes extends Model
     'deleted_at' => 'datetime',
     'default_backup_path' => 'string',
     'backup_repository_id' => 'integer',
+    //  Provider credentials (e.g. customer's Vultr API key). Encrypted at rest with APP_KEY.
+    'credentials' => 'encrypted:array',
+    //  Provider-side runtime state (last sync time/error, instance count...).
+    'cloud_state' => 'array',
     ];
 
     /**

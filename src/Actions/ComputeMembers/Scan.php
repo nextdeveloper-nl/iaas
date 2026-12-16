@@ -8,6 +8,7 @@ use NextDeveloper\Events\Services\Events;
 use NextDeveloper\IAAS\Contracts\HostSyncInterface;
 use NextDeveloper\IAAS\Database\Models\ComputeMembers;
 use NextDeveloper\IAAS\Database\Models\VirtualMachines;
+use NextDeveloper\IAAS\Services\Hypervisors\Vultr\VultrDriver;
 use NextDeveloper\IAAS\Services\Hypervisors\XenServer\ComputeMemberXenService;
 use NextDeveloper\IAAS\Services\Hypervisors\XenServer\NetworkMemberXenService;
 use NextDeveloper\IAAS\Services\Hypervisors\VirtualMachineManager;
@@ -40,6 +41,22 @@ class Scan extends AbstractAction
 
         //  Not routed through VirtualMachineManager: task-listing and vlan cleanup have
         //  no capability interface yet - see docs/hypervisor-driver-architecture.md.
+        //  Cloud-API drivers (Vultr) have no host to SSH into: no running-task check, no
+        //  vlan/bridge/storage scan. Only the logical member's liveness and the VM list
+        //  are synced, then we are done.
+        $cloudDriver = app(VirtualMachineManager::class)->getAdapterForComputeMember($this->model);
+
+        if ($cloudDriver instanceof VultrDriver) {
+            $this->model = $cloudDriver->syncMember($this->model);
+            $this->setProgress(50, 'Syncing virtual machines from Vultr');
+            $this->model = $cloudDriver->syncVirtualMachines($this->model);
+            $this->setProgress(100, 'Vultr cloud synced');
+
+            Events::fire('scanned:NextDeveloper\IAAS\ComputeMembers', $this->model);
+
+            return;
+        }
+
         $runningTasks = ComputeMemberXenService::getRunningTasks($this->model);
 
         foreach ($runningTasks as $task) {

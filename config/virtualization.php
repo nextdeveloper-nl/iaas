@@ -1,5 +1,6 @@
 <?php
 
+use NextDeveloper\IAAS\Services\Hypervisors\Vultr\VultrDriver;
 use NextDeveloper\IAAS\Services\Hypervisors\XenServer\XenServer82AgentDriver;
 use NextDeveloper\IAAS\Services\Hypervisors\XenServer\XenServer82SshDriver;
 
@@ -31,6 +32,10 @@ return [
         'xcp-ng-8.2-ssh' => [
             'driver' => XenServer82SshDriver::class,
             'product' => 'xcp-ng',
+        ],
+        //  Customer-owned Vultr cloud (bring-your-own API key, REST only, no host).
+        'vultr-api' => [
+            'driver' => VultrDriver::class,
         ],
         //  HTTPS agent transport (opt-in per pool by setting ComputePools.virtualization to one
         //  of these, and per host via management_data.http_agent.enabled). No existing row uses

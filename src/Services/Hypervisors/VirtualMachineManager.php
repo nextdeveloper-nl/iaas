@@ -80,7 +80,13 @@ class VirtualMachineManager
      */
     public function getAdapterForComputeMember(ComputeMembers $computeMember): ?VirtualMachineAdapterInterface
     {
-        $computePool = $computeMember->computePools;
+        //  Looked up without the authorization scope: the pool may belong to a customer account
+        //  (e.g. a customer-owned Vultr cloud) that the acting user (a system/admin user in
+        //  Actions and Jobs) cannot see through the relation, which silently returned null and
+        //  made callers fall through to the Xen-only code paths.
+        $computePool = ComputePools::withoutGlobalScopes()
+            ->where('id', $computeMember->iaas_compute_pool_id)
+            ->first();
 
         return $computePool ? $this->getAdapterForComputePool($computePool) : null;
     }

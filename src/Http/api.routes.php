@@ -380,6 +380,15 @@ Route::prefix('iaas')->group(
             }
         );
 
+        //  Bring-your-own Vultr API key. Declared before the cloud-nodes group so 'vultr' is
+        //  never captured as a {iaas_cloud_nodes} id.
+        Route::prefix('cloud-nodes/vultr')->group(
+            function () {
+                Route::post('/connect', 'CloudNodes\VultrCloudNodesController@connect');
+                Route::delete('/{iaas_cloud_nodes}', 'CloudNodes\VultrCloudNodesController@disconnect');
+            }
+        );
+
         Route::prefix('cloud-nodes')->group(
             function () {
                 Route::get('/', 'CloudNodes\CloudNodesController@index');
