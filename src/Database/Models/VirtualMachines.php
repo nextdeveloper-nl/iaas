@@ -358,6 +358,32 @@ class VirtualMachines extends Model
         );
     }
 
+    /**
+     * Encrypt the VM password on write so it never sits in the DB as plaintext.
+     * Idempotent: a value that is already a valid encrypted payload (e.g. copied from
+     * another VM/backup, or re-saved by VirtualMachinesService::getRawPassword) is kept
+     * as is, so we never double-encrypt. Reads stay raw; use
+     * VirtualMachinesService::getRawPassword() to get the plaintext.
+     */
+    protected function password(): \Illuminate\Database\Eloquent\Casts\Attribute
+    {
+        return \Illuminate\Database\Eloquent\Casts\Attribute::make(
+            set: function ($value) {
+                if ($value === null || $value === '') {
+                    return null;
+                }
+
+                try {
+                    decrypt($value);
+
+                    return $value;
+                } catch (\Illuminate\Contracts\Encryption\DecryptException $e) {
+                    return encrypt($value);
+                }
+            },
+        );
+    }
+
     public function updateState($state)
     {
         $this->update(['status' => $state]);
