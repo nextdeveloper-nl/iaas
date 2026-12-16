@@ -14,6 +14,8 @@ class HostDiscoveryException extends \RuntimeException
     public const INVALID_CREDENTIALS        = 'invalid_credentials';
     public const NOT_A_XEN_POOL             = 'not_a_xen_pool';
     public const DISCOVERY_FAILED           = 'discovery_failed';
+    public const ADDRESS_NOT_ALLOWED        = 'address_not_allowed';
+    public const HOST_KEY_MISMATCH          = 'host_key_mismatch';
 
     public function __construct(
         private readonly string $errorCode,

@@ -22,6 +22,9 @@ class DiscoverHostsRequest extends AbstractFormRequest
             'ssh_username'   => 'required|string',
             'ssh_password'   => 'required|string',
             'ssh_port'       => 'nullable|integer|min:1|max:65535',
+            //  Optional pin: a host_key_fingerprint returned by an earlier discovery. When sent, the
+            //  password is only transmitted if the host presents exactly this key.
+            'expected_host_key_fingerprint' => 'nullable|string|max:255',
         ];
     }
 }

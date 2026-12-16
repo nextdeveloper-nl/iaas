@@ -33,7 +33,7 @@ class HostDiscoveryService
     /**
      * @param array $input virtualization, hostname|ip_addr, ssh_username, ssh_password, ssh_port?
      *
-     * @return array one entry per host of the pool: name, hostname, ip_addr, cpu, ram, disks, is_pool_master
+     * @return array one entry per host of the pool: name, hostname, ip_addr, cpu, ram, disks, host_key_fingerprint, is_pool_master
      *
      * @throws HostDiscoveryException
      * @throws NotAllowedException when the caller is not an operator that may create cloud nodes
@@ -70,9 +70,14 @@ class HostDiscoveryService
         $port     = (int) ($input['ssh_port'] ?? 22) ?: 22;
         $username = $input['ssh_username'];
         $password = $input['ssh_password'];
+        $pin      = $input['expected_host_key_fingerprint'] ?? null;
         $started  = microtime(true);
 
-        $ssh = self::open($address, $port, $username, $password, self::CONNECT_TIMEOUT, true);
+        //  Security: resolve the name ONCE and connect to that IP (DNS rebinding cannot swap the
+        //  target between check and use); loopback / link-local / metadata / reserved ranges are refused.
+        $ip = self::resolveAllowedIp($address);
+
+        $ssh = self::open($ip, $port, $username, $password, self::CONNECT_TIMEOUT, true, $pin, $fingerprint);
 
         try {
             $hosts = self::listHosts($ssh);
@@ -81,19 +86,28 @@ class HostDiscoveryService
             //  member (same credentials/port; a pool shares them). A member that cannot be reached
             //  still appears, with disks = null, so the panel can show the host and warn.
             foreach ($hosts as &$host) {
-                if (self::sameHost($host, $address)) {
-                    $host['disks'] = self::listDisks($ssh);
+                if (self::sameHost($host, $address, $ip)) {
+                    $host['disks']                = self::listDisks($ssh);
+                    $host['host_key_fingerprint'] = $fingerprint;
                     continue;
                 }
 
-                if ((microtime(true) - $started) > self::TOTAL_BUDGET || !$host['ip_addr']) {
+                //  Security: the member address comes from the contacted host's own xe output, so it is
+                //  untrusted. The typed password is only sent to a member that (a) is a plain address that
+                //  passes the same range checks and (b) sits in the same subnet as the contacted host.
+                //  Otherwise the member is still listed, just without disks.
+                $memberIp = self::allowedMemberIp($host['ip_addr'], $ip);
+
+                if ((microtime(true) - $started) > self::TOTAL_BUDGET || !$memberIp) {
                     $host['disks'] = null;
                     continue;
                 }
 
                 try {
-                    $member        = self::open($host['ip_addr'], $port, $username, $password, self::MEMBER_TIMEOUT, false);
-                    $host['disks'] = self::listDisks($member);
+                    $memberKey                    = null;
+                    $member                       = self::open($memberIp, $port, $username, $password, self::MEMBER_TIMEOUT, false, null, $memberKey);
+                    $host['disks']                = self::listDisks($member);
+                    $host['host_key_fingerprint'] = $memberKey;
                     $member->disconnect();
                 } catch (HostDiscoveryException $e) {
                     $host['disks'] = null;
@@ -130,20 +144,52 @@ class HostDiscoveryService
      * Opens + authenticates one SSH session. Maps failures to HostDiscoveryException codes:
      * cannot connect -> host_unreachable, wrong login -> invalid_credentials.
      */
-    private static function open(string $address, int $port, string $username, string $password, int $timeout, bool $contacted): SSH2
-    {
+    private static function open(
+        string $address,
+        int $port,
+        string $username,
+        string $password,
+        int $timeout,
+        bool $contacted,
+        ?string $pin = null,
+        ?string &$fingerprint = null
+    ): SSH2 {
         $label = $contacted ? 'the host' : 'pool member ' . $address;
 
         try {
             $ssh = new SSH2($address, $port, $timeout);
             $ssh->setTimeout(self::COMMAND_TIMEOUT);
-            $loggedIn = $ssh->login($username, $password);
+
+            //  Security: read the host key BEFORE sending any credential. The fingerprint is returned
+            //  to the caller (trust on first use in the wizard) and, when a pin was supplied, the
+            //  password is refused to any host that presents a different key.
+            $hostKey     = $ssh->getServerPublicHostKey();
+            $fingerprint = self::fingerprintOf($hostKey);
         } catch (\Throwable $e) {
             //  phpseclib throws on socket failure/timeouts. Its message can name the address but
             //  never the password; still, we answer with our own text.
             throw new HostDiscoveryException(
                 HostDiscoveryException::HOST_UNREACHABLE,
                 "Cannot reach {$label} at {$address}:{$port} over SSH. Check the address, the port and the network path.",
+                422,
+                $e
+            );
+        }
+
+        if ($pin && !hash_equals($pin, (string) $fingerprint)) {
+            throw new HostDiscoveryException(
+                HostDiscoveryException::HOST_KEY_MISMATCH,
+                "The SSH host key of {$label} does not match the expected fingerprint. No credentials were sent.",
+                422
+            );
+        }
+
+        try {
+            $loggedIn = $ssh->login($username, $password);
+        } catch (\Throwable $e) {
+            throw new HostDiscoveryException(
+                HostDiscoveryException::HOST_UNREACHABLE,
+                "The SSH connection to {$label} at {$address}:{$port} was lost during login.",
                 422,
                 $e
             );
@@ -158,6 +204,98 @@ class HostDiscoveryService
         }
 
         return $ssh;
+    }
+
+    /**
+     * OpenSSH style fingerprint ("SHA256:<base64>") of the key phpseclib reports as "<type> <base64>".
+     */
+    private static function fingerprintOf($hostKey): ?string
+    {
+        if (!is_string($hostKey)) {
+            return null;
+        }
+
+        $parts = explode(' ', trim($hostKey));
+        $blob  = base64_decode($parts[1] ?? $parts[0], true);
+
+        return $blob === false ? null : 'SHA256:' . rtrim(base64_encode(hash('sha256', $blob, true)), '=');
+    }
+
+    /**
+     * Resolves $address to ONE ip and refuses loopback, link-local (incl. the 169.254.169.254 cloud
+     * metadata address), unspecified, multicast and other reserved ranges. Private ranges stay allowed:
+     * hypervisors live there.
+     */
+    private static function resolveAllowedIp(string $address): string
+    {
+        //  gethostbyname() returns its input unchanged when resolution fails, which is not an IP.
+        $ip = filter_var($address, FILTER_VALIDATE_IP) ? $address : gethostbyname($address);
+
+        if (!filter_var($ip, FILTER_VALIDATE_IP)) {
+            throw new HostDiscoveryException(
+                HostDiscoveryException::HOST_UNREACHABLE,
+                "Cannot resolve {$address}. Check the hostname.",
+                422
+            );
+        }
+
+        if (!self::isAllowedIp($ip)) {
+            throw new HostDiscoveryException(
+                HostDiscoveryException::ADDRESS_NOT_ALLOWED,
+                'This address is not allowed for host discovery (loopback, link-local, metadata or reserved range).',
+                422
+            );
+        }
+
+        return $ip;
+    }
+
+    private static function isAllowedIp(string $ip): bool
+    {
+        //  NO_RES_RANGE drops 0/8, 127/8, 169.254/16, 240/4, ::1, fe80::/10 and friends.
+        if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_RES_RANGE)) {
+            return false;
+        }
+
+        $packed = inet_pton($ip);
+
+        //  multicast: 224/4 and ff00::/8
+        if (strlen($packed) === 4 && (ord($packed[0]) & 0xF0) === 0xE0) {
+            return false;
+        }
+
+        if (strlen($packed) === 16 && ord($packed[0]) === 0xFF) {
+            return false;
+        }
+
+        //  IPv4-mapped IPv6 (::ffff:a.b.c.d) must pass the IPv4 rules for the embedded address.
+        if (strlen($packed) === 16 && substr($packed, 0, 12) === str_repeat("\0", 10) . "\xff\xff") {
+            return self::isAllowedIp(inet_ntop(substr($packed, 12)));
+        }
+
+        return true;
+    }
+
+    /**
+     * A pool member's reported address is only trusted when it is a plain, allowed IP in the same
+     * network as the host we were asked to contact (IPv4 /16, IPv6 /64). Returns null otherwise.
+     */
+    private static function allowedMemberIp(?string $memberAddress, string $contactedIp): ?string
+    {
+        if (!$memberAddress || !filter_var($memberAddress, FILTER_VALIDATE_IP) || !self::isAllowedIp($memberAddress)) {
+            return null;
+        }
+
+        $a = inet_pton($memberAddress);
+        $b = inet_pton($contactedIp);
+
+        if ($a === false || $b === false || strlen($a) !== strlen($b)) {
+            return null;
+        }
+
+        $bytes = strlen($a) === 4 ? 2 : 8;
+
+        return substr($a, 0, $bytes) === substr($b, 0, $bytes) ? $memberAddress : null;
     }
 
     /**
@@ -200,6 +338,7 @@ class HostDiscoveryService
                 'cpu'            => $cpu,
                 'ram'            => isset($entry['memory-total']) ? (int) round(((float) $entry['memory-total']) / 1024 / 1024 / 1024) : null,
                 'disks'          => [],
+                'host_key_fingerprint' => null,
                 'is_pool_master' => $masterUuid !== '' && $entry['uuid'] === $masterUuid,
             ];
         }
@@ -248,9 +387,10 @@ class HostDiscoveryService
     /**
      * True when the discovered host is the one we are connected to (address or hostname match).
      */
-    private static function sameHost(array $host, string $address): bool
+    private static function sameHost(array $host, string $address, string $resolvedIp): bool
     {
         return strcasecmp((string) $host['ip_addr'], $address) === 0
+            || strcasecmp((string) $host['ip_addr'], $resolvedIp) === 0
             || strcasecmp((string) $host['hostname'], $address) === 0;
     }
 }
