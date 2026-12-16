@@ -6,7 +6,7 @@ use NextDeveloper\Commons\Actions\AbstractAction;
 use NextDeveloper\Events\Services\Events;
 use NextDeveloper\IAAS\Contracts\HostSyncInterface;
 use NextDeveloper\IAAS\Database\Models\ComputeMembers;
-use NextDeveloper\IAAS\Services\Hypervisors\Vultr\VultrDriver;
+use NextDeveloper\IAAS\Contracts\CloudApiDriverInterface;
 use NextDeveloper\IAAS\Services\Hypervisors\XenServer\ComputeMemberXenService;
 use NextDeveloper\IAAS\Services\Hypervisors\XenServer\NetworkMemberXenService;
 use NextDeveloper\IAAS\Services\Hypervisors\VirtualMachineManager;
@@ -78,7 +78,7 @@ class Initiate extends AbstractAction
         //  Not routed through VirtualMachineManager: connection-info sync and network-member
         //  mirroring have no capability interface yet - see docs/hypervisor-driver-architecture.md.
         //  Xen-only tail: Vultr has no host connection info and no network member to mirror.
-        if ($driver instanceof VultrDriver) {
+        if ($driver instanceof CloudApiDriverInterface) {
             $this->setFinished('Compute member initiated');
             return;
         }

@@ -8,7 +8,7 @@ use NextDeveloper\Events\Services\Events;
 use NextDeveloper\IAAS\Contracts\HostSyncInterface;
 use NextDeveloper\IAAS\Database\Models\ComputeMembers;
 use NextDeveloper\IAAS\Database\Models\VirtualMachines;
-use NextDeveloper\IAAS\Services\Hypervisors\Vultr\VultrDriver;
+use NextDeveloper\IAAS\Contracts\CloudApiDriverInterface;
 use NextDeveloper\IAAS\Services\Hypervisors\XenServer\ComputeMemberXenService;
 use NextDeveloper\IAAS\Services\Hypervisors\XenServer\NetworkMemberXenService;
 use NextDeveloper\IAAS\Services\Hypervisors\VirtualMachineManager;
@@ -46,11 +46,12 @@ class Scan extends AbstractAction
         //  are synced, then we are done.
         $cloudDriver = app(VirtualMachineManager::class)->getAdapterForComputeMember($this->model);
 
-        if ($cloudDriver instanceof VultrDriver) {
+        //  Any cloud-API driver (Vultr, Hetzner) - see CloudApiDriverInterface.
+        if ($cloudDriver instanceof CloudApiDriverInterface) {
             $this->model = $cloudDriver->syncMember($this->model);
-            $this->setProgress(50, 'Syncing virtual machines from Vultr');
+            $this->setProgress(50, 'Syncing virtual machines from the cloud provider');
             $this->model = $cloudDriver->syncVirtualMachines($this->model);
-            $this->setProgress(100, 'Vultr cloud synced');
+            $this->setProgress(100, 'Cloud provider synced');
 
             Events::fire('scanned:NextDeveloper\IAAS\ComputeMembers', $this->model);
 

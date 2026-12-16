@@ -389,6 +389,14 @@ Route::prefix('iaas')->group(
             }
         );
 
+        //  Bring-your-own Hetzner Cloud API token (read-only). Same ordering rule as Vultr above.
+        Route::prefix('cloud-nodes/hetzner')->group(
+            function () {
+                Route::post('/connect', 'CloudNodes\HetznerCloudNodesController@connect');
+                Route::delete('/{iaas_cloud_nodes}', 'CloudNodes\HetznerCloudNodesController@disconnect');
+            }
+        );
+
         Route::prefix('cloud-nodes')->group(
             function () {
                 Route::get('/', 'CloudNodes\CloudNodesController@index');

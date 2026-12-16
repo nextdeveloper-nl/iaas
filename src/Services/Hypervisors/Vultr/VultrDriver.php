@@ -3,6 +3,7 @@
 namespace NextDeveloper\IAAS\Services\Hypervisors\Vultr;
 
 use Illuminate\Support\Facades\Log;
+use NextDeveloper\IAAS\Contracts\CloudApiDriverInterface;
 use NextDeveloper\IAAS\Contracts\ConsoleCapableInterface;
 use NextDeveloper\IAAS\Contracts\HostSyncInterface;
 use NextDeveloper\IAAS\Contracts\VirtualMachineAdapterInterface;
@@ -40,7 +41,7 @@ use NextDeveloper\IAM\Helpers\UserHelper;
  * into VirtualMachines. Instances are never created from our side yet. Host-level sync
  * methods (interfaces/networks/storage) are deliberate no-ops - Vultr has no such concept.
  */
-class VultrDriver implements VirtualMachineAdapterInterface, HostSyncInterface, ConsoleCapableInterface
+class VultrDriver implements VirtualMachineAdapterInterface, HostSyncInterface, ConsoleCapableInterface, CloudApiDriverInterface
 {
     public function __construct(private readonly array $config = [])
     {
