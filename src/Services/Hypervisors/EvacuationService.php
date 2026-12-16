@@ -42,6 +42,9 @@ class EvacuationService
      *                                               e.g. 'nfs', 'lvm', 'ext'
      *   'disk_storage_type'      => array<uuid,string> — per-disk type override, keyed by disk UUID
      *                                               e.g. [ 'abc-123' => 'nfs', 'def-456' => 'lvm' ]
+     *   'target_storage_volume_uuid' => string    — put EVERY disk on this specific storage volume (SR) of the
+     *                                               target host instead of matching by type. Must be one of the
+     *                                               volumes attached to the target compute member.
      */
     public static function proposePlan(VirtualMachines $vm, ComputeMembers $target, array $options = []): array
     {
@@ -107,6 +110,22 @@ class EvacuationService
         $preferredStorageType  = $options['preferred_storage_type'] ?? null;
         $perDiskStorageTypes   = $options['disk_storage_type'] ?? [];
 
+        // An explicitly chosen target SR wins over any type matching. It has to be one of the volumes that are
+        // attached to the target host, otherwise the migration could never import into it.
+        $forcedVolume = null;
+
+        if (!empty($options['target_storage_volume_uuid'])) {
+            $forcedVolume = $targetVolumes->firstWhere('uuid', $options['target_storage_volume_uuid']);
+
+            if (!$forcedVolume) {
+                throw new \InvalidArgumentException(
+                    'Storage volume ' . $options['target_storage_volume_uuid']
+                    . ' is not attached to target compute member "' . $target->name . '". Available: '
+                    . $targetVolumes->map(fn($v) => $v->uuid . ' (' . $v->name . ', ' . $v->disk_physical_type . ')')->implode(', ')
+                );
+            }
+        }
+
         foreach ($disks as $disk) {
             $totalDiskSize += (int) $disk->size;
 
@@ -142,8 +161,13 @@ class EvacuationService
                     && $v->free_hdd >= $diskSizeGb)
                 ->first();
 
+            // The explicitly chosen SR replaces the type matching; it still needs room for the disk.
+            if ($forcedVolume) {
+                $matched = $forcedVolume->free_hdd >= $diskSizeGb ? $forcedVolume : null;
+            }
+
             // Fallback to any volume with enough space only when no explicit type was requested.
-            if (!$matched && !$typeForced) {
+            if (!$matched && !$typeForced && !$forcedVolume) {
                 $matched = $targetVolumes
                     ->filter(fn($v) => $v->free_hdd >= $diskSizeGb)
                     ->first();

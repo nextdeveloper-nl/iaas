@@ -47,8 +47,16 @@ class LocalDiskMigrationService implements MigrationInterface
     // STEP 1
     // ─────────────────────────────────────────────────────────────────────────
 
-    public function preFlightChecks(VirtualMachineMigrations $migration): void
-    {
+    /**
+     * @param bool $checkSourceSrPath Verify the source SR is a locally attached EXT/LVM SR (checks 5). The warm
+     *                                flow turns this off for a non-local (e.g. NFS) source SR.
+     * @param bool $checkTargetSrPath Same for the target SR (check 6).
+     */
+    public function preFlightChecks(
+        VirtualMachineMigrations $migration,
+        bool $checkSourceSrPath = true,
+        bool $checkTargetSrPath = true
+    ): void {
         $this->updateStep($migration, 'pre-flight-checks', 0, 'Starting pre-flight checks (local disk migration)');
 
         $source = ComputeMembers::withoutGlobalScope(AuthorizationScope::class)
@@ -165,38 +173,48 @@ class LocalDiskMigrationService implements MigrationInterface
             ->where('id', $migration->source_iaas_storage_volume_id)
             ->firstOrFail();
 
-        $sourceSrPath = $this->resolveLocalSrMountPath($sourceStorageVolume->hypervisor_uuid, $source);
+        if ($checkSourceSrPath) {
+            $sourceSrPath = $this->resolveLocalSrMountPath($sourceStorageVolume->hypervisor_uuid, $source);
 
-        if (!$sourceSrPath) {
-            throw new \Exception(
-                'Source local SR "' . $sourceStorageVolume->hypervisor_uuid . '" is not attached or its mount '
-                . 'directory could not be found under /var/run/sr-mount on host "' . $source->name . '". '
-                . 'Verify the SR is of type EXT, is attached to the host, and the PBD is plugged.'
-            );
+            if (!$sourceSrPath) {
+                throw new \Exception(
+                    'Source local SR "' . $sourceStorageVolume->hypervisor_uuid . '" is not attached or its mount '
+                    . 'directory could not be found under /var/run/sr-mount on host "' . $source->name . '". '
+                    . 'Verify the SR is of type EXT, is attached to the host, and the PBD is plugged.'
+                );
+            }
+
+            Log::info(__METHOD__ . ' | Source SR path OK: ' . $sourceSrPath);
+        } else {
+            Log::info(__METHOD__ . ' | Source SR is not local — skipping the local SR path check');
         }
-
-        Log::info(__METHOD__ . ' | Source SR path OK: ' . $sourceSrPath);
 
         // ── CHECK 6: Target local SR is attached and mount path is accessible ───
         $this->updateStep($migration, 'pre-flight-checks', 10, 'Verifying target local SR mount path');
 
-        $targetSrPath = $this->resolveLocalSrMountPath($targetStorageVolume->hypervisor_uuid, $target);
+        $targetSrPath = null;
 
-        if (!$targetSrPath) {
-            throw new \Exception(
-                'Target local SR "' . $targetStorageVolume->hypervisor_uuid . '" is not attached or its mount '
-                . 'directory could not be found under /var/run/sr-mount on host "' . $target->name . '". '
-                . 'Verify the SR is of type EXT, is attached to the host, and the PBD is plugged.'
-            );
+        if ($checkTargetSrPath) {
+            $targetSrPath = $this->resolveLocalSrMountPath($targetStorageVolume->hypervisor_uuid, $target);
+
+            if (!$targetSrPath) {
+                throw new \Exception(
+                    'Target local SR "' . $targetStorageVolume->hypervisor_uuid . '" is not attached or its mount '
+                    . 'directory could not be found under /var/run/sr-mount on host "' . $target->name . '". '
+                    . 'Verify the SR is of type EXT, is attached to the host, and the PBD is plugged.'
+                );
+            }
+
+            Log::info(__METHOD__ . ' | Target SR path OK: ' . $targetSrPath);
+        } else {
+            Log::info(__METHOD__ . ' | Target SR is not local — skipping the local SR path check');
         }
-
-        Log::info(__METHOD__ . ' | Target SR path OK: ' . $targetSrPath);
 
         // Persist the resolved target SR mount path so copyVhdFiles doesn't have to re-derive it.
         $options                      = is_array($migration->options)
             ? $migration->options
             : (json_decode($migration->options, true) ?? []);
-        $options['target_sr_mount_path'] = $targetSrPath;
+        $options['target_sr_mount_path'] = $targetSrPath;   // null for a non-local target SR
         $migration->updateQuietly(['options' => json_encode($options)]);
 
         // ── CHECK 7: shared NFS directory is mountable and writable on both hosts ──
@@ -1840,7 +1858,7 @@ class LocalDiskMigrationService implements MigrationInterface
      *                           $command embeds a secret (e.g. a cross-host SSH password)
      *                           that must not land in logs or be persisted to migration options.
      */
-    private static function performCommand(string $command, ComputeMembers $computeMember, ?string $logAs = null): array
+    public static function performCommand(string $command, ComputeMembers $computeMember, ?string $logAs = null): array
     {
         logger()->debug('[LocalDiskMigrationService] [ComputeMember:' . $computeMember->name . '] $ ' . ($logAs ?? $command));
 
@@ -1856,19 +1874,19 @@ class LocalDiskMigrationService implements MigrationInterface
     }
 
     /** Idempotent: creates the mount point and mounts the share unless it is already mounted. */
-    private static function nfsMountCommand(string $share, string $mountPoint): string
+    public static function nfsMountCommand(string $share, string $mountPoint): string
     {
         return 'mkdir -p ' . escapeshellarg($mountPoint)
             . ' && (mountpoint -q ' . escapeshellarg($mountPoint)
             . ' || mount -t nfs ' . escapeshellarg($share) . ' ' . escapeshellarg($mountPoint) . ')';
     }
 
-    private static function nfsUnmountCommand(string $mountPoint): string
+    public static function nfsUnmountCommand(string $mountPoint): string
     {
         return '(umount ' . escapeshellarg($mountPoint) . '; rmdir ' . escapeshellarg($mountPoint) . ') 2>/dev/null || true';
     }
 
-    private static function mountNfs(string $share, string $mountPoint, ComputeMembers $host): void
+    public static function mountNfs(string $share, string $mountPoint, ComputeMembers $host): void
     {
         $result = self::performCommand(self::nfsMountCommand($share, $mountPoint), $host);
 
@@ -1886,14 +1904,14 @@ class LocalDiskMigrationService implements MigrationInterface
     }
 
     /** File size in bytes on the host, or null if the file does not exist. */
-    private static function remoteFileSize(string $path, ComputeMembers $host): ?int
+    public static function remoteFileSize(string $path, ComputeMembers $host): ?int
     {
         $out = trim(self::performCommand('stat -c %s ' . escapeshellarg($path) . ' 2>/dev/null', $host)['output'] ?? '');
 
         return ctype_digit($out) ? (int) $out : null;
     }
 
-    private static function parseVmDiskList(string $output): array
+    public static function parseVmDiskList(string $output): array
     {
         $disks   = [];
         $current = null;
