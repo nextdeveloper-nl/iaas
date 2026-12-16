@@ -389,6 +389,11 @@ Route::prefix('iaas')->group(
             }
         );
 
+        //  Read-only host discovery for the New cloud node wizard (XenServer / XCP-ng). Declared before
+        //  the generic cloud-nodes group so "discover-hosts" is not taken as a {iaas_cloud_nodes} id.
+        Route::post('cloud-nodes/discover-hosts', 'CloudNodes\DiscoverHostsController@discover')
+            ->middleware('throttle:20,1');
+
         //  Bring-your-own Hetzner Cloud API token (read-only). Same ordering rule as Vultr above.
         Route::prefix('cloud-nodes/hetzner')->group(
             function () {
