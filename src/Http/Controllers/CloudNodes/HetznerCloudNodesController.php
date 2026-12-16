@@ -6,6 +6,7 @@ use NextDeveloper\Commons\Http\Response\ResponsableFactory;
 use NextDeveloper\IAAS\Database\Models\CloudNodes;
 use NextDeveloper\IAAS\Http\Controllers\AbstractController;
 use NextDeveloper\IAAS\Http\Requests\CloudNodes\HetznerConnectRequest;
+use NextDeveloper\IAAS\Http\Requests\CloudNodes\HetznerLocationsRequest;
 use NextDeveloper\IAAS\Services\HetznerConnectionService;
 
 /**
@@ -15,6 +16,16 @@ use NextDeveloper\IAAS\Services\HetznerConnectionService;
 class HetznerCloudNodesController extends AbstractController
 {
     private $model = CloudNodes::class;
+
+    /**
+     * POST (not GET) so the token never lands in a URL / access log.
+     */
+    public function locations(HetznerLocationsRequest $request)
+    {
+        return response()->json([
+            'data' => HetznerConnectionService::locations($request->validated()['api_token']),
+        ]);
+    }
 
     public function connect(HetznerConnectRequest $request)
     {

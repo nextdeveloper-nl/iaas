@@ -28,6 +28,27 @@ class HetznerConnectionService
     public const VIRTUALIZATION = 'hetzner-api';
 
     /**
+     * Lists the Hetzner locations the token can use, for the connect form. Validates the token
+     * as a side effect (an invalid token fails with HetznerApiException 401). Nothing is stored.
+     * Only name/description/city/country/network_zone/coordinates are returned.
+     */
+    public static function locations(string $apiToken): array
+    {
+        return collect((new HetznerApiClient($apiToken))->listLocations())
+            ->map(fn (array $location) => [
+                'location_id'  => $location['name'] ?? null,
+                'description'  => $location['description'] ?? null,
+                'city'         => $location['city'] ?? null,
+                'country'      => $location['country'] ?? null,
+                'network_zone' => $location['network_zone'] ?? null,
+                'latitude'     => $location['latitude'] ?? null,
+                'longitude'    => $location['longitude'] ?? null,
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
      * @param string|null $projectName Label shown in the node name; Hetzner's API does not return the project name.
      *
      * @throws \NextDeveloper\IAAS\Services\Hypervisors\Hetzner\HetznerApiException when the token is invalid or Hetzner is unreachable
