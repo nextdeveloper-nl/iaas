@@ -5,6 +5,8 @@
 -- counts, usage percentages, connection state, last_synced_at and cloud-provider info so the panel can
 -- render the /infrastructure/cloud page without extra calls.
 --
+-- Spend columns (spend_*) added later (leo4#1545 follow-up); re-run this file to pick them up.
+--
 -- IMPORTANT: new columns are appended AFTER the existing ones (CREATE OR REPLACE VIEW cannot reorder or
 -- drop columns). It depends on the view iaas_cloud_nodes_performance, which must exist first.
 -- Apply by hand (never via Laravel migrations).
@@ -91,7 +93,16 @@ SELECT icn.id,
                FROM iaas_compute_pools cp
                  JOIN iaas_compute_members cm ON cm.iaas_compute_pool_id = cp.id AND cm.deleted_at IS NULL
               WHERE cp.iaas_cloud_node_id = icn.id AND cp.deleted_at IS NULL)
-    ) AS last_synced_at
+    ) AS last_synced_at,
+
+    -- spend of provider nodes, written on every sync into cloud_state.spend (NULL for hosted nodes):
+    -- currency, source (api | estimate | api+estimate), month to date, estimated monthly, balance.
+    -- month_to_date and balance are account-wide at the provider; estimated_monthly is per node.
+    (icn.cloud_state::jsonb -> 'spend' ->> 'currency') AS spend_currency,
+    (icn.cloud_state::jsonb -> 'spend' ->> 'source') AS spend_source,
+    (icn.cloud_state::jsonb -> 'spend' ->> 'month_to_date')::numeric AS spend_month_to_date,
+    (icn.cloud_state::jsonb -> 'spend' ->> 'estimated_monthly')::numeric AS spend_estimated_monthly,
+    (icn.cloud_state::jsonb -> 'spend' ->> 'balance')::numeric AS spend_balance
    FROM iaas_cloud_nodes icn
      LEFT JOIN LATERAL ( SELECT p.virtualization
                FROM iaas_compute_pools p

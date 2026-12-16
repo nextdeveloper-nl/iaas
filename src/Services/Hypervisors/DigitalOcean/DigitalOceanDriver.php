@@ -258,6 +258,8 @@ class DigitalOceanDriver implements VirtualMachineAdapterInterface, HostSyncInte
             ]),
         ]);
 
+        $this->recordSpend($cloudNode, $servers);
+
         return $computeMember->fresh();
     }
 
@@ -576,6 +578,36 @@ class DigitalOceanDriver implements VirtualMachineAdapterInterface, HostSyncInte
         }
     }
 
+
+    /**
+     * Spend of the node: estimated_monthly = sum of the node's droplets' monthly size prices (USD);
+     * month_to_date / balance come from the account billing endpoint and are account-wide. A token
+     * without billing access (401/403) or any API failure only leaves those two null.
+     */
+    private function recordSpend(CloudNodes $cloudNode, array $droplets): void
+    {
+        $estimated = round(collect($droplets)->sum(fn ($d) => (float) ($d['size']['price_monthly'] ?? 0)), 2);
+
+        $spend = [
+            'currency'          => 'USD',
+            'source'            => 'estimate',
+            'month_to_date'     => null,
+            'estimated_monthly' => $estimated,
+            'balance'           => null,
+        ];
+
+        try {
+            $balance = DigitalOceanApiClient::forCloudNode($cloudNode)->getBalance();
+
+            $spend['source'] = 'api+estimate';
+            $spend['month_to_date'] = isset($balance['month_to_date_usage']) ? (float) $balance['month_to_date_usage'] : null;
+            $spend['balance'] = isset($balance['account_balance']) ? (float) $balance['account_balance'] : null;
+        } catch (DigitalOceanApiException $e) {
+            Log::info('[DigitalOceanDriver@recordSpend] No billing data: ' . $e->getMessage());
+        }
+
+        CloudNodeSyncStateService::recordSpend($cloudNode, $spend);
+    }
 
     private function serverId(VirtualMachines $vm): int|string
     {

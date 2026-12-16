@@ -51,6 +51,16 @@ class DigitalOceanApiClient
         return $this->get('/account')['account'] ?? [];
     }
 
+    /**
+     * Billing balance (GET /customers/my/balance): month_to_date_usage, month_to_date_balance,
+     * account_balance, all strings in USD. Needs a token with billing read access, so callers
+     * must treat a 401/403 here as "no spend data", not as a broken connection.
+     */
+    public function getBalance(): array
+    {
+        return $this->get('/customers/my/balance');
+    }
+
     //  DigitalOcean calls them regions (slug nyc3, fra1...); "location" is our provider-neutral word.
     public function listLocations(): array
     {

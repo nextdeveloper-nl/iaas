@@ -78,6 +78,11 @@ class CloudNodesPerspective extends Model
             'is_provider_cloud',
             'connection_state',
             'last_synced_at',
+            'spend_currency',
+            'spend_source',
+            'spend_month_to_date',
+            'spend_estimated_monthly',
+            'spend_balance',
     ];
 
     /**
@@ -125,6 +130,11 @@ class CloudNodesPerspective extends Model
     'is_provider_cloud' => 'boolean',
     'connection_state' => 'string',
     'last_synced_at' => 'datetime',
+    'spend_currency' => 'string',
+    'spend_source' => 'string',
+    'spend_month_to_date' => 'float',
+    'spend_estimated_monthly' => 'float',
+    'spend_balance' => 'float',
     'created_at' => 'datetime',
     'updated_at' => 'datetime',
     'deleted_at' => 'datetime',

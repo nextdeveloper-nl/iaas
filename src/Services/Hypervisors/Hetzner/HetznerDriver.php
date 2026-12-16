@@ -258,6 +258,8 @@ class HetznerDriver implements VirtualMachineAdapterInterface, HostSyncInterface
             ]),
         ]);
 
+        $this->recordSpend($cloudNode, $servers);
+
         return $computeMember->fresh();
     }
 
@@ -578,6 +580,31 @@ class HetznerDriver implements VirtualMachineAdapterInterface, HostSyncInterface
         }
     }
 
+
+    /**
+     * Hetzner Cloud has no billing API, so this is an estimate only: the sum of the monthly gross
+     * price (EUR) of every server of the node's location, taken from the server type's price list
+     * for that location. Servers that are switched off are still billed by Hetzner, so they count.
+     */
+    private function recordSpend(CloudNodes $cloudNode, array $servers): void
+    {
+        $location = $cloudNode->cloud_state['region'] ?? null;
+
+        $estimated = collect($servers)->sum(function ($server) use ($location) {
+            $price = collect($server['server_type']['prices'] ?? [])->firstWhere('location', $location)
+                ?? ($server['server_type']['prices'][0] ?? null);
+
+            return (float) ($price['price_monthly']['gross'] ?? 0);
+        });
+
+        CloudNodeSyncStateService::recordSpend($cloudNode, [
+            'currency'          => 'EUR',
+            'source'            => 'estimate',
+            'month_to_date'     => null,
+            'estimated_monthly' => round($estimated, 2),
+            'balance'           => null,
+        ]);
+    }
 
     private function serverId(VirtualMachines $vm): int|string
     {

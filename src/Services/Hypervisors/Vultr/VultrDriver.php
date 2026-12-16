@@ -261,6 +261,8 @@ class VultrDriver implements VirtualMachineAdapterInterface, HostSyncInterface, 
             ]),
         ]);
 
+        $this->recordSpend($cloudNode);
+
         return $computeMember->fresh();
     }
 
@@ -565,6 +567,31 @@ class VultrDriver implements VirtualMachineAdapterInterface, HostSyncInterface, 
                 $vm->delete();
             });
         }
+    }
+
+    /**
+     * Spend from the Vultr account (GET /account): pending_charges = charges since the last invoice
+     * (used as month to date) and balance as Vultr reports it. Both are account-wide, in USD.
+     * Vultr does not price instances in the instance object, so there is no monthly estimate.
+     * Any API failure just leaves the previous figures in place.
+     */
+    private function recordSpend(CloudNodes $cloudNode): void
+    {
+        try {
+            $account = VultrApiClient::forCloudNode($cloudNode)->getAccount();
+        } catch (VultrApiException $e) {
+            Log::info('[VultrDriver@recordSpend] No account data: ' . $e->getMessage());
+
+            return;
+        }
+
+        \NextDeveloper\IAAS\Services\CloudNodeSyncStateService::recordSpend($cloudNode, [
+            'currency'          => 'USD',
+            'source'            => 'api',
+            'month_to_date'     => isset($account['pending_charges']) ? (float) $account['pending_charges'] : null,
+            'estimated_monthly' => null,
+            'balance'           => isset($account['balance']) ? (float) $account['balance'] : null,
+        ]);
     }
 
     private function instanceId(VirtualMachines $vm): string

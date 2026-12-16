@@ -54,6 +54,18 @@ class CloudNodeSyncStateService
         return $result;
     }
 
+    /**
+     * Stores the latest spend figures of a provider node under cloud_state.spend (read by the
+     * cloud-nodes-perspective view as spend_*). Best effort: bookkeeping failures never break a sync.
+     *
+     * Keys: currency, source ("api" | "estimate" | "api+estimate"), month_to_date, estimated_monthly,
+     * balance (any may be null when the provider cannot tell), updated_at.
+     */
+    public static function recordSpend(?CloudNodes $cloudNode, array $spend): void
+    {
+        self::write($cloudNode, ['spend' => $spend + ['updated_at' => now()->toIso8601String()]]);
+    }
+
     private static function cloudNodeOf(ComputeMembers $computeMember): ?CloudNodes
     {
         $pool = ComputePools::withoutGlobalScopes()->where('id', $computeMember->iaas_compute_pool_id)->first();
