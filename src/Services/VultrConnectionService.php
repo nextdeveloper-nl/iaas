@@ -158,6 +158,13 @@ class VultrConnectionService
             throw new NotAllowedException('This cloud node is not a Vultr connection.');
         }
 
+        //  The role check is bypassed below, so ownership must be enforced here: the model
+        //  authorization scope can be wider than "own account" (admins, partners), and a
+        //  disconnect must only ever touch the caller's own connection.
+        if ((int) $cloudNode->iam_account_id !== (int) UserHelper::currentAccount()->id) {
+            throw new NotAllowedException('You can only disconnect your own Vultr connection.');
+        }
+
         UserHelper::withRolesCheckBypassed(function () use ($cloudNode) {
             $cloudNode->update(['credentials' => null, 'is_active' => false]);
             $cloudNode->delete();
