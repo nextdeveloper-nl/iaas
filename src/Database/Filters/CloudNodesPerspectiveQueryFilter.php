@@ -4,6 +4,7 @@ namespace NextDeveloper\IAAS\Database\Filters;
 
 use Illuminate\Database\Eloquent\Builder;
 use NextDeveloper\Commons\Database\Filters\AbstractQueryFilter;
+use NextDeveloper\IAAS\Services\CloudNodesPerspectiveService;
         
 
 /**
@@ -33,47 +34,6 @@ class CloudNodesPerspectiveQueryFilter extends AbstractQueryFilter
     public function datacenter_name($value)
     {
         return $this->datacenterName($value);
-    }
-
-    // leo4#1545: filters for the cloud infrastructure page
-    public function datacenterId($value)
-    {
-        return $this->builder->where('datacenter_id', '=', $value);
-    }
-
-    public function datacenter_id($value)
-    {
-        return $this->datacenterId($value);
-    }
-
-    public function platform($value)
-    {
-        return $this->builder->where('platform', 'ilike', '%' . $value . '%');
-    }
-
-    public function provider($value)
-    {
-        return $this->builder->where('provider', 'ilike', '%' . $value . '%');
-    }
-
-    public function connectionState($value)
-    {
-        return $this->builder->where('connection_state', '=', $value);
-    }
-
-    public function connection_state($value)
-    {
-        return $this->connectionState($value);
-    }
-
-    public function isProviderCloud($value)
-    {
-        return $this->builder->where('is_provider_cloud', filter_var($value, FILTER_VALIDATE_BOOLEAN));
-    }
-
-    public function is_provider_cloud($value)
-    {
-        return $this->isProviderCloud($value);
     }
 
     public function maintainer($value)
@@ -274,48 +234,99 @@ class CloudNodesPerspectiveQueryFilter extends AbstractQueryFilter
 
     // EDIT AFTER HERE - WARNING: ABOVE THIS LINE MAY BE REGENERATED AND YOU MAY LOSE CODE
 
+    // leo4#1545: filters for the cloud infrastructure page
+    public function datacenterId($value)
+    {
+        return $this->builder->where('datacenter_id', '=', $value);
+    }
 
+    public function datacenter_id($value)
+    {
+        return $this->datacenterId($value);
+    }
 
+    public function platform($value)
+    {
+        return $this->builder->where('platform', 'ilike', '%' . $value . '%');
+    }
 
+    public function provider($value)
+    {
+        return $this->builder->where('provider', 'ilike', '%' . $value . '%');
+    }
 
+    public function connectionState($value)
+    {
+        return $this->builder->where('connection_state', '=', $value);
+    }
 
+    public function connection_state($value)
+    {
+        return $this->connectionState($value);
+    }
 
+    public function isProviderCloud($value)
+    {
+        return $this->builder->where('is_provider_cloud', filter_var($value, FILTER_VALIDATE_BOOLEAN));
+    }
 
+    public function is_provider_cloud($value)
+    {
+        return $this->isProviderCloud($value);
+    }
 
+    /**
+     * Capacity columns that only the owning account and operators may see (see
+     * CloudNodesPerspectiveService::CAPACITY_FIELDS). Filtering or sorting by them would let any
+     * customer read the hidden values of public nodes by binary search ("compute_pool_count=6"), so
+     * callers without an operator role get these filters/sort keys silently dropped.
+     */
+    public function filters()
+    {
+        $filters = parent::filters();
 
+        if (CloudNodesPerspectiveService::isOperator()) {
+            return $filters;
+        }
 
+        //  Request keys arrive as snake_case, camelCase or any casing: compare without underscores, lower-cased.
+        $hidden = array_map(
+            fn ($field) => strtolower(str_replace('_', '', $field)),
+            CloudNodesPerspectiveService::CAPACITY_FIELDS
+        );
 
+        return array_filter(
+            $filters,
+            fn ($value, $key) => !in_array(strtolower(str_replace('_', '', (string) $key)), $hidden, true),
+            ARRAY_FILTER_USE_BOTH
+        );
+    }
 
+    public function order($value)
+    {
+        return parent::order($this->withoutCapacityColumns($value));
+    }
 
+    //  AbstractQueryFilter::sort() calls self::order(), which would bypass the override above.
+    public function sort($value)
+    {
+        return parent::order($this->withoutCapacityColumns($value));
+    }
 
+    /**
+     * Removes capacity columns from an order/sort value ("col|DESC,col2") for non-operators.
+     */
+    private function withoutCapacityColumns($value)
+    {
+        if (CloudNodesPerspectiveService::isOperator() || !is_string($value)) {
+            return $value;
+        }
 
+        $kept = array_filter(
+            explode(',', $value),
+            fn ($item) => !in_array(explode('|', $item)[0], CloudNodesPerspectiveService::CAPACITY_FIELDS, true)
+        );
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        return implode(',', $kept);
+    }
 }
