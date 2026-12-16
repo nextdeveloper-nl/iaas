@@ -4,6 +4,7 @@ namespace NextDeveloper\IAAS\Database\Filters;
 
 use Illuminate\Database\Eloquent\Builder;
 use NextDeveloper\Commons\Database\Filters\AbstractQueryFilter;
+use NextDeveloper\IAAS\Services\DatacentersPerspectiveService;
         
 
 /**
@@ -381,49 +382,58 @@ class DatacentersPerspectiveQueryFilter extends AbstractQueryFilter
 
     // EDIT AFTER HERE - WARNING: ABOVE THIS LINE MAY BE REGENERATED AND YOU MAY LOSE CODE
 
+    /**
+     * Count columns that only the owning account and operators may see (see
+     * DatacentersPerspectiveService::CAPACITY_FIELDS). Filtering or sorting by them would let a customer
+     * read the hidden values by binary search, so callers without an operator role get these
+     * filters/sort keys silently dropped.
+     */
+    public function filters()
+    {
+        $filters = parent::filters();
 
+        if (DatacentersPerspectiveService::isOperator()) {
+            return $filters;
+        }
 
+        //  Request keys arrive as snake_case, camelCase or any casing: compare without underscores, lower-cased.
+        $hidden = array_map(
+            fn ($field) => strtolower(str_replace('_', '', $field)),
+            DatacentersPerspectiveService::CAPACITY_FIELDS
+        );
 
+        return array_filter(
+            $filters,
+            fn ($value, $key) => !in_array(strtolower(str_replace('_', '', (string) $key)), $hidden, true),
+            ARRAY_FILTER_USE_BOTH
+        );
+    }
 
+    public function order($value)
+    {
+        return parent::order($this->withoutCapacityColumns($value));
+    }
 
+    //  AbstractQueryFilter::sort() calls self::order(), which would bypass the override above.
+    public function sort($value)
+    {
+        return parent::order($this->withoutCapacityColumns($value));
+    }
 
+    /**
+     * Removes count columns from an order/sort value ("col|DESC,col2") for non-operators.
+     */
+    private function withoutCapacityColumns($value)
+    {
+        if (DatacentersPerspectiveService::isOperator() || !is_string($value)) {
+            return $value;
+        }
 
+        $kept = array_filter(
+            explode(',', $value),
+            fn ($item) => !in_array(explode('|', $item)[0], DatacentersPerspectiveService::CAPACITY_FIELDS, true)
+        );
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        return implode(',', $kept);
+    }
 }
