@@ -116,7 +116,8 @@ class VirtualMachineAgentSyncService
             'cpu'                   =>  $vmInfo['VCPUs-max'],
             //  memory-static-max is in bytes, the column is MB
             'ram'                   =>  $vmInfo['memory-static-max'] / 1024 / 1024,
-            'status'                =>  $vmInfo['power-state'],
+            //  The old copy of a migration stays 'migrated' (same rule as ScanVirtualMachines), not 'halted'.
+            'status'                =>  ($dbVm && VirtualMachinesService::isMigratedOut($dbVm)) ? 'migrated' : $vmInfo['power-state'],
             'current_operations'    =>  $vmInfo['current-operations'] ?? [],
             'blocked_operations'    =>  $vmInfo['blocked-operations'] ?? [],
             'hypervisor_uuid'       =>  $vmInfo['uuid'],

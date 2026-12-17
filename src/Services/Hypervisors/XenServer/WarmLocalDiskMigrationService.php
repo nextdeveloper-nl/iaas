@@ -54,6 +54,10 @@ use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
  */
 class WarmLocalDiskMigrationService
 {
+    /** Name prefixes that tell the two copies apart in the hypervisor while a migration is open. */
+    private const SOURCE_PREFIX = 'mig-source-';
+    private const TARGET_PREFIX = 'mig-target-';
+
     private LocalDiskMigrationService $base;
 
     public function __construct()
@@ -185,11 +189,9 @@ class WarmLocalDiskMigrationService
             LocalDiskMigrationService::performCommand(
                 'xe vm-param-set uuid=' . escapeshellarg($targetVmUuid) . ' is-a-template=false', $target
             );
-            LocalDiskMigrationService::performCommand(
-                'xe vm-param-set uuid=' . escapeshellarg($targetVmUuid)
-                . ' name-label=' . escapeshellarg($options['source_metadata']['vm']['name_label'] ?? $vm->name),
-                $target
-            );
+            // Until the cutover the target VM is a halted shadow of the source: mig-target-<name> keeps it apart from
+            // the live VM of the same name. recreateVmOnTarget() gives it its real name back.
+            $this->setVmName($targetVmUuid, self::TARGET_PREFIX . $this->vmName($options, $vm), $target);
 
             LocalDiskMigrationService::performCommand('rm -f ' . escapeshellarg($file), $target);
 
@@ -394,6 +396,13 @@ class WarmLocalDiskMigrationService
         }
 
         $this->base->shutdownSourceVm($migration);
+
+        // The source is halted now and will not be the live VM any more: mark it. It is NOT renamed during the
+        // pre-seed, because the platform addresses a running VM's CD drive by its name-label.
+        [$source, , $vm] = $this->resolve($migration);
+        $name            = $this->vmName($this->options($migration), $vm);
+
+        $this->setVmName($vm->hypervisor_uuid, self::SOURCE_PREFIX . $name, $source);
     }
 
     public function finalSync(VirtualMachineMigrations $migration): array
@@ -407,7 +416,14 @@ class WarmLocalDiskMigrationService
         $this->requireFinalSync($migration);
         $migration->refresh();
 
-        return $this->base->recreateVmOnTarget($migration, $this->options($migration)['vdi_uuid_map'] ?? []);
+        $targetVmUuid = $this->base->recreateVmOnTarget($migration, $this->options($migration)['vdi_uuid_map'] ?? []);
+
+        // The target becomes the live VM: drop the mig-target- prefix before the DB records and the config ISO
+        // (both read the name-label) are built.
+        [, $target, $vm] = $this->resolve($migration);
+        $this->setVmName($targetVmUuid, $this->vmName($this->options($migration), $vm), $target);
+
+        return $targetVmUuid;
     }
 
     public function postMigrationValidation(VirtualMachineMigrations $migration): array
@@ -492,6 +508,10 @@ class WarmLocalDiskMigrationService
         foreach (array_unique(array_filter([$warm['base_snapshot_uuid'] ?? null, $warm['seed_snapshot_uuid'] ?? null])) as $snap) {
             $this->destroySnapshotVm($snap, $source);
         }
+
+        // A cutover that got as far as the shutdown renamed the source: restore its real name.
+        [, , $vmRow] = $this->resolve($migration);
+        $this->setVmName($vmRow->hypervisor_uuid, $this->vmName($options, $vmRow), $source);
 
         unset($options['warm'], $options['target_vm_uuid'], $options['vdi_uuid_map']);
         $this->save($migration, $options);
@@ -654,8 +674,10 @@ class WarmLocalDiskMigrationService
     /** Best effort: a leftover snapshot must not turn a successful step into a failure. */
     private function destroySnapshotVm(string $snapUuid, ComputeMembers $host): void
     {
+        // A snapshot is not a "VM" to xe: vm-uninstall answers "No matching VMs found" for it (seen on
+        // XenServer 8.2, same as vm-disk-list). snapshot-uninstall removes the snapshot and its disks.
         $result = LocalDiskMigrationService::performCommand(
-            'xe vm-uninstall uuid=' . escapeshellarg($snapUuid) . ' force=true', $host
+            'xe snapshot-uninstall uuid=' . escapeshellarg($snapUuid) . ' force=true', $host
         );
 
         if (!empty($result['error'])) {
@@ -690,6 +712,24 @@ class WarmLocalDiskMigrationService
         }
 
         return $map;
+    }
+
+    /** The VM's real name (the metadata is taken before any prefix is applied). */
+    private function vmName(array $options, VirtualMachines $vm): string
+    {
+        return $options['source_metadata']['vm']['name_label'] ?? $vm->name;
+    }
+
+    /** Idempotent; a failure is logged only, because a name is cosmetic compared to the data. */
+    private function setVmName(string $vmUuid, string $name, ComputeMembers $host): void
+    {
+        $result = LocalDiskMigrationService::performCommand(
+            'xe vm-param-set uuid=' . escapeshellarg($vmUuid) . ' name-label=' . escapeshellarg($name), $host
+        );
+
+        if (!empty($result['error'])) {
+            Log::warning('[WarmLocalDiskMigrationService] could not rename VM ' . $vmUuid . ' to ' . $name . ': ' . trim($result['error']));
+        }
     }
 
     private function lastLine(string $output): string

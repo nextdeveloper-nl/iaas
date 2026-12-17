@@ -544,11 +544,15 @@ class VirtualMachinesXenService extends AbstractXenService
                 return false;
         }
 
-        $cdrom->update([
-            'hypervisor_uuid' => null,
-            'name' => 'CDROM',
-            'size' => 0
-        ]);
+        //  A VM row that was cloned by a migration has no CDROM disk row yet (only data disks are cloned);
+        //  mountCD() creates it through syncVmDisks() when it inserts the config ISO.
+        if ($cdrom) {
+            $cdrom->update([
+                'hypervisor_uuid' => null,
+                'name' => 'CDROM',
+                'size' => 0
+            ]);
+        }
 
         return true;
     }

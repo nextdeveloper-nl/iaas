@@ -1177,7 +1177,9 @@ class LocalDiskMigrationService implements MigrationInterface
         $result    = self::performCommand('xe vm-param-list uuid=' . $targetVmUuid, $target);
         $vmParams  = AbstractXenService::parseResult($result['output']);
 
-        $result   = self::performCommand('xe vbd-list vm-uuid=' . $targetVmUuid . ' params=uuid', $target);
+        // Count real disks only: the metadata's disk list leaves out CD drives, and the VM always has one
+        // (the configuration ISO drive), so counting every VBD made the check fail for a healthy VM.
+        $result   = self::performCommand('xe vbd-list vm-uuid=' . $targetVmUuid . ' type=Disk params=uuid', $target);
         $vbdList  = AbstractXenService::parseListResult($result['output']);
         $vbdCount = count(array_filter($vbdList, fn($v) => !empty($v['uuid'])));
 
