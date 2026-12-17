@@ -390,26 +390,43 @@ class VirtualMachinesXenService extends AbstractXenService
             ->where('id', $vm->iaas_compute_member_id)
             ->first();
 
-        //  We need to scan the volume before we try to mount because sometimes the config ISO cannot be found
-        $storageVolume = ComputeMemberStorageVolumes::withoutGlobalScopes()
-            ->where('iaas_compute_member_id', $computeMember->id)
-            ->where('name', 'NFS ISO library')
-            ->first();
+        //  We need to scan the ISO library before we try to mount because sometimes the config ISO cannot be found.
+        //  The SR is asked from the hypervisor itself first: the DB row of the 'NFS ISO library' can hold the uuid of
+        //  an SR that was re-created on the host (a migrated VM landed on such a host: `xe sr-scan` answered "The uuid
+        //  you supplied was invalid", the ISO was never seen and the CD drive stayed empty).
+        $isoSrUuid = null;
 
-        if(!$storageVolume) {
-            ComputeMemberXenService::updateStorageVolumes($computeMember);
+        $srLookup = self::performCommand('xe sr-list type=iso name-label=' . escapeshellarg('NFS ISO library') . ' --minimal', $computeMember);
+        $srCandidates = array_filter(array_map('trim', explode(',', (string) ($srLookup['output'] ?? ''))));
+        $firstCandidate = reset($srCandidates);
 
+        if ($firstCandidate && preg_match('/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i', $firstCandidate)) {
+            $isoSrUuid = $firstCandidate;
+        }
+
+        if (!$isoSrUuid) {
             $storageVolume = ComputeMemberStorageVolumes::withoutGlobalScopes()
                 ->where('iaas_compute_member_id', $computeMember->id)
                 ->where('name', 'NFS ISO library')
                 ->first();
+
+            if(!$storageVolume) {
+                ComputeMemberXenService::updateStorageVolumes($computeMember);
+
+                $storageVolume = ComputeMemberStorageVolumes::withoutGlobalScopes()
+                    ->where('iaas_compute_member_id', $computeMember->id)
+                    ->where('name', 'NFS ISO library')
+                    ->first();
+            }
+
+            if(!$storageVolume) {
+                throw new \Exception('Storage volume not found, we need to add the NFS ISO library to make sure it is correctly configured.');
+            }
+
+            $isoSrUuid = $storageVolume->hypervisor_uuid;
         }
 
-        if(!$storageVolume) {
-            throw new \Exception('Storage volume not found, we need to add the NFS ISO library to make sure it is correctly configured.');
-        }
-
-        $command = 'xe sr-scan uuid=' . $storageVolume->hypervisor_uuid;
+        $command = 'xe sr-scan uuid=' . escapeshellarg($isoSrUuid);
         self::performCommand($command, $computeMember);
 
         $command = 'xe vm-cd-insert vm=' . escapeshellarg($vm->hypervisor_data['name-label']) . ' cd-name=' . escapeshellarg($image->filename);
