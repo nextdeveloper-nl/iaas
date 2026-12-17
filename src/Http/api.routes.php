@@ -1187,6 +1187,7 @@ Route::prefix('iaas')->group(
                 Route::post('{iaas_virtual_network_cards}/tags', 'VirtualNetworkCards\VirtualNetworkCardsController@saveTags');
                 Route::get('{iaas_virtual_network_cards}/addresses', 'VirtualNetworkCards\VirtualNetworkCardsController@addresses');
                 Route::post('{iaas_virtual_network_cards}/addresses', 'VirtualNetworkCards\VirtualNetworkCardsController@saveAddresses');
+                Route::post('{iaas_virtual_network_cards}/ip-address', 'VirtualNetworkCards\VirtualNetworkCardsController@setIpAddress');
 
                 Route::get('/{iaas_virtual_network_cards}/{subObjects}', 'VirtualNetworkCards\VirtualNetworkCardsController@relatedObjects');
                 Route::get('/{iaas_virtual_network_cards}', 'VirtualNetworkCards\VirtualNetworkCardsController@show');

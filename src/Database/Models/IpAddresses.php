@@ -30,6 +30,7 @@ use NextDeveloper\Commons\Database\Traits\HasObject;
  * @property \Carbon\Carbon $updated_at
  * @property \Carbon\Carbon $deleted_at
  * @property $custom_mac_addr
+ * @property integer|null $prefix_length
  */
 class IpAddresses extends Model
 {
@@ -54,6 +55,7 @@ class IpAddresses extends Model
             'iam_account_id',
             'iam_user_id',
             'custom_mac_addr',
+            'prefix_length',
     ];
 
     /**
@@ -80,6 +82,7 @@ class IpAddresses extends Model
     'is_reserved' => 'boolean',
     'iaas_network_id' => 'integer',
     'iaas_virtual_network_card_id' => 'integer',
+    'prefix_length' => 'integer',
     'created_at' => 'datetime',
     'updated_at' => 'datetime',
     'deleted_at' => 'datetime',

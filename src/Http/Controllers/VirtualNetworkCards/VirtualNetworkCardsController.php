@@ -10,7 +10,9 @@ use NextDeveloper\IAAS\Database\Filters\VirtualNetworkCardsQueryFilter;
 use NextDeveloper\IAAS\Database\Models\VirtualNetworkCards;
 use NextDeveloper\IAAS\Http\Controllers\AbstractController;
 use NextDeveloper\IAAS\Http\Requests\VirtualNetworkCards\VirtualNetworkCardsCreateRequest;
+use NextDeveloper\IAAS\Http\Requests\VirtualNetworkCards\VirtualNetworkCardsSetIpAddressRequest;
 use NextDeveloper\IAAS\Http\Requests\VirtualNetworkCards\VirtualNetworkCardsUpdateRequest;
+use NextDeveloper\IAAS\Http\Transformers\IpAddressesTransformer;
 use NextDeveloper\IAAS\Services\VirtualNetworkCardsService;
 
 class VirtualNetworkCardsController extends AbstractController
@@ -80,6 +82,29 @@ class VirtualNetworkCardsController extends AbstractController
         $model = VirtualNetworkCardsService::getByRef($ref);
 
         return ResponsableFactory::makeResponse($this, $model);
+    }
+
+    /**
+     * POST /iaas/virtual-network-cards/{ref}/ip-address
+     *
+     * Records by hand the address the card really uses (leo4#1550). The URI has more than two
+     * segments, so the IAM Authorize middleware does not check an operation for it: the card is
+     * loaded through the account-scoped getByRef() and setManualIpAddress() checks network
+     * ownership itself.
+     */
+    public function setIpAddress($ref, VirtualNetworkCardsSetIpAddressRequest $request)
+    {
+        $card = VirtualNetworkCardsService::getByRef($ref);
+
+        if (!$card) {
+            return $this->errorNotFound('Network card not found.');
+        }
+
+        $ipAddress = VirtualNetworkCardsService::setManualIpAddress($card, $request->validated());
+
+        return response()->json([
+            'data' => (new IpAddressesTransformer())->transform($ipAddress),
+        ]);
     }
 
     /**

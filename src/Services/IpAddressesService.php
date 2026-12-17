@@ -95,4 +95,49 @@ class IpAddressesService extends AbstractIpAddressesService
             'iam_user_id'                    =>  $owner ? $owner->iam_user_id : null,
         ]);
     }
+
+    /**
+     * The address written to the VM metadata (ip_list) for an IpAddresses row.
+     *
+     * ip_addr is a `cidr` column, so it always holds the host as /32. A row entered by hand
+     * (see VirtualNetworkCardsService::setManualIpAddress) also carries prefix_length, the real
+     * mask the customer uses inside the guest; emitting it keeps the agent from forcing /32.
+     */
+    public static function metadataAddress(IpAddresses $ip): string
+    {
+        return self::formatMetadataAddress((string) $ip->ip_addr, $ip->prefix_length ?? null);
+    }
+
+    /**
+     * Pure helper behind metadataAddress(): "10.0.0.5/32" + 24 => "10.0.0.5/24"; no prefix
+     * leaves the stored value untouched.
+     */
+    public static function formatMetadataAddress(string $ipAddr, ?int $prefixLength): string
+    {
+        if ($prefixLength === null) {
+            return $ipAddr;
+        }
+
+        return explode('/', $ipAddr, 2)[0] . '/' . $prefixLength;
+    }
+
+    /**
+     * Whether an IPv4 host address lies inside an IPv4 CIDR block (e.g. 10.0.0.0/24).
+     */
+    public static function isInsideCidr(string $ip, string $cidr): bool
+    {
+        [$network, $prefix] = array_pad(explode('/', $cidr, 2), 2, '32');
+
+        $ipLong = ip2long($ip);
+        $networkLong = ip2long($network);
+        $prefix = (int) $prefix;
+
+        if ($ipLong === false || $networkLong === false || $prefix < 0 || $prefix > 32) {
+            return false;
+        }
+
+        $mask = $prefix === 0 ? 0 : (-1 << (32 - $prefix)) & 0xFFFFFFFF;
+
+        return ($ipLong & $mask) === ($networkLong & $mask);
+    }
 }

@@ -72,6 +72,7 @@ class AbstractIpAddressesTransformer extends AbstractTransformer
             'updated_at'  =>  $model->updated_at,
             'deleted_at'  =>  $model->deleted_at,
             'custom_mac_addr'  =>  $model->custom_mac_addr,
+            'prefix_length'  =>  $model->prefix_length,
             ]
         );
     }
