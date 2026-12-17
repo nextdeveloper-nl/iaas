@@ -87,7 +87,8 @@ class VirtualMachinesMetadataService extends AbstractVirtualMachinesService
                 'data' => $ips->map(function ($ip) {
                     return [
                         'id'          => $ip->id,
-                        'ip_addr'     => $ip->ip_addr,
+                        //  Hand-entered rows carry the guest's real mask (leo4#1550).
+                        'ip_addr'     => IpAddressesService::metadataAddress($ip),
                         'is_reserved' => $ip->is_reserved,
                     ];
                 }),
@@ -367,6 +368,20 @@ class VirtualMachinesMetadataService extends AbstractVirtualMachinesService
 
             if($ips) {
                 foreach ($ips as $ip) {
+                    //  Hand-entered address (leo4#1550): it already carries its own mask, and the
+                    //  network may have no CIDR to derive a gateway from.
+                    if ($ip->prefix_length !== null) {
+                        $networkCardsArray[$networkCard->name]['addresses'][] = IpAddressesService::metadataAddress($ip);
+
+                        if ($network?->gateway_ip_addr) {
+                            $networkCardsArray[$networkCard->name]['gateway4'] = $network->gateway_ip_addr;
+                        }
+
+                        $networkCardsArray[$networkCard->name]['dhcp4'] = false;
+
+                        continue;
+                    }
+
                     //  /32 fix
                     $subnet = explode('/', $network->cidr);
 
