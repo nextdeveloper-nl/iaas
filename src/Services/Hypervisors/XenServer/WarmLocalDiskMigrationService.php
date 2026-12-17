@@ -218,8 +218,13 @@ class WarmLocalDiskMigrationService
             $dev = trim($disk['vbd_userdevice'] ?? '');
 
             if ($dev === '' || !isset($snapByDevice[$dev], $targetByDevice[$dev])) {
-                throw new \Exception('Disk with VBD device "' . $dev . '" (VDI ' . $disk['vdi_uuid']
-                    . ') is missing on the seed snapshot or on the target VM.');
+                // Say WHICH side lacks the disk and what was found, so the failure can be diagnosed without guessing.
+                throw new \Exception('Disk with VBD device "' . $dev . '" (VDI ' . $disk['vdi_uuid'] . ') is missing on '
+                    . (!isset($snapByDevice[$dev]) ? 'the seed snapshot ' . $warm['seed_snapshot_uuid'] : '')
+                    . (!isset($snapByDevice[$dev]) && !isset($targetByDevice[$dev]) ? ' and on ' : '')
+                    . (!isset($targetByDevice[$dev]) ? 'the target VM ' . $targetVmUuid : '')
+                    . '. Devices found — snapshot: ' . json_encode($snapByDevice)
+                    . ', target: ' . json_encode($targetByDevice) . '.');
             }
 
             $disks[$dev] = [
@@ -659,19 +664,29 @@ class WarmLocalDiskMigrationService
         }
     }
 
-    /** VBD userdevice → VDI uuid for a VM or snapshot VM. */
+    /**
+     * VBD userdevice → VDI uuid of the real disks (CD drives skipped) of a VM or snapshot VM.
+     *
+     * Uses vbd-list, not vm-disk-list: vm-disk-list answers "No matching VMs found" for a snapshot VM
+     * (seen on XenServer 8.2), while vbd-list works for both.
+     */
     private function vdisByDevice(string $vmUuid, ComputeMembers $host): array
     {
-        $result = LocalDiskMigrationService::performCommand('xe vm-disk-list uuid=' . escapeshellarg($vmUuid), $host);
-        $map    = [];
+        $result = LocalDiskMigrationService::performCommand(
+            'xe vbd-list vm-uuid=' . escapeshellarg($vmUuid) . ' params=uuid,userdevice,type,vdi-uuid', $host
+        );
 
-        foreach (LocalDiskMigrationService::parseVmDiskList($result['output'] ?? '') as $d) {
-            $dev = trim($d['vbd']['userdevice'] ?? '');
-            $vdi = trim($d['vdi']['uuid'] ?? '');
+        $map = [];
 
-            if ($dev !== '' && $vdi !== '') {
-                $map[$dev] = $vdi;
+        foreach (AbstractXenService::parseListResult($result['output'] ?? '') as $vbd) {
+            $dev = trim($vbd['userdevice'] ?? '');
+            $vdi = trim($vbd['vdi-uuid'] ?? '');
+
+            if (strcasecmp(trim($vbd['type'] ?? ''), 'Disk') !== 0 || $dev === '' || !$this->isUuid($vdi)) {
+                continue;
             }
+
+            $map[$dev] = $vdi;
         }
 
         return $map;
