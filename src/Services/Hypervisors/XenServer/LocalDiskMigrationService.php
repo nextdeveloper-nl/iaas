@@ -24,6 +24,9 @@ use NextDeveloper\IAAS\Services\VirtualDiskImagesService;
 use NextDeveloper\IAAS\Services\VirtualMachinesService;
 use NextDeveloper\IAAS\Services\VirtualNetworkCardsService;
 use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
+use NextDeveloper\IAM\Helpers\UserHelper;
+use NextDeveloper\IAAS\Contracts\ConfigurationIsoCapableInterface;
+use NextDeveloper\IAAS\Services\Hypervisors\VirtualMachineManager;
 
 /**
  * Local-disk-to-local-disk VM migration for XenServer 8.2.
@@ -1610,16 +1613,29 @@ class LocalDiskMigrationService implements MigrationInterface
 
         $vm->updateQuietly(['is_locked' => false]);
 
-        // The imported VM still has the OLD VM's config ISO inserted in its CD drive (old uuid in agent.yaml). The
-        // Start action builds this VM's own config ISO and mounts it (the cloned row has no CDROM disk row, so Start
-        // always mounts), but `xe vm-cd-insert` needs an empty drive. So only eject here and let Start do the rest.
-        try {
-            // unmountCD/mountCD address the VM by hypervisor_data['name-label']; a cloned row carries the old VM's.
-            $vm->updateQuietly(['hypervisor_data' => VirtualMachinesXenService::getVmParameters($vm)]);
-            VirtualMachinesXenService::unmountCD($vm->fresh());
-        } catch (\Throwable $e) {
-            Log::warning(__METHOD__ . ' | Could not eject the old config ISO from VM ' . $vm->uuid . ': ' . $e->getMessage());
+        // The imported VM still has the OLD VM's config ISO inserted in its CD drive (old uuid in agent.yaml), and
+        // Start leaves the drive alone. Rebuild this VM's own config ISO and re-insert it, exactly like
+        // `leo:update-configuration-iso <vm uuid>` does, so the guest agent reports as the new VM.
+        // A failure stops the step: booting with the old ISO would make the agent report as the old VM.
+        UserHelper::setUserById($vm->iam_user_id);
+        UserHelper::setCurrentAccountById($vm->iam_account_id);
+
+        // unmountCD/mountCD address the VM by hypervisor_data['name-label']; a cloned row carries the old VM's.
+        $vm->updateQuietly(['hypervisor_data' => VirtualMachinesXenService::getVmParameters($vm)]);
+        $vm = $vm->fresh();
+
+        $driver = app(VirtualMachineManager::class)->getAdapter($vm);
+
+        $isoBuilt = $driver instanceof ConfigurationIsoCapableInterface
+            ? $driver->regenerateConfigurationIso($vm)
+            : VirtualMachinesXenService::updateConfigurationIso($vm);
+
+        if (!$isoBuilt) {
+            throw new \Exception('Could not rebuild the configuration ISO of VM ' . $vm->uuid . ': no ISO repository found for it.');
         }
+
+        VirtualMachinesXenService::remountConfigurationIso($vm);
+
         dispatch(new \NextDeveloper\IAAS\Actions\VirtualMachines\Start($vm));
 
         $vm->updateQuietly(['is_locked' => true]);
