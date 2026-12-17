@@ -1610,10 +1610,8 @@ class LocalDiskMigrationService implements MigrationInterface
 
         $vm->updateQuietly(['is_locked' => false]);
 
-        // The imported VM still has the OLD VM's config ISO in its CD drive (old uuid in agent.yaml), and Start
-        // leaves an inserted CD alone. Swap in this VM's own ISO first, so the guest agent reports as the new VM.
-        VirtualMachinesXenService::replaceConfigurationIso($vm);
-
+        // No manual ISO swap here: the Start action builds this VM's own config ISO and mounts it (the cloned row
+        // has no CDROM disk row, so Start always mounts), which gives the guest agent the new VM's uuid.
         dispatch(new \NextDeveloper\IAAS\Actions\VirtualMachines\Start($vm));
 
         $vm->updateQuietly(['is_locked' => true]);
