@@ -1610,8 +1610,16 @@ class LocalDiskMigrationService implements MigrationInterface
 
         $vm->updateQuietly(['is_locked' => false]);
 
-        // No manual ISO swap here: the Start action builds this VM's own config ISO and mounts it (the cloned row
-        // has no CDROM disk row, so Start always mounts), which gives the guest agent the new VM's uuid.
+        // The imported VM still has the OLD VM's config ISO inserted in its CD drive (old uuid in agent.yaml). The
+        // Start action builds this VM's own config ISO and mounts it (the cloned row has no CDROM disk row, so Start
+        // always mounts), but `xe vm-cd-insert` needs an empty drive. So only eject here and let Start do the rest.
+        try {
+            // unmountCD/mountCD address the VM by hypervisor_data['name-label']; a cloned row carries the old VM's.
+            $vm->updateQuietly(['hypervisor_data' => VirtualMachinesXenService::getVmParameters($vm)]);
+            VirtualMachinesXenService::unmountCD($vm->fresh());
+        } catch (\Throwable $e) {
+            Log::warning(__METHOD__ . ' | Could not eject the old config ISO from VM ' . $vm->uuid . ': ' . $e->getMessage());
+        }
         dispatch(new \NextDeveloper\IAAS\Actions\VirtualMachines\Start($vm));
 
         $vm->updateQuietly(['is_locked' => true]);
