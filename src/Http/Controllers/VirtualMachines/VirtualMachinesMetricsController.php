@@ -21,7 +21,7 @@ class VirtualMachinesMetricsController extends AbstractController
     use Addresses;
 
     /**
-     * This method updates VirtualMachines object on database.
+     * Read-only: returns the VM metrics (GET); nothing is written.
      *
      * @param  $virtualMachinesId
      * @param  VirtualMachinesUpdateRequest $request

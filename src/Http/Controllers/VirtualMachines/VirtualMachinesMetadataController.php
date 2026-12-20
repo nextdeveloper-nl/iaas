@@ -21,7 +21,7 @@ class VirtualMachinesMetadataController extends AbstractController
     use Addresses;
 
     /**
-     * This method updates VirtualMachines object on database.
+     * Read-only: returns the VM metadata (GET); nothing is written.
      *
      * @param  $virtualMachinesId
      * @param  VirtualMachinesUpdateRequest $request
