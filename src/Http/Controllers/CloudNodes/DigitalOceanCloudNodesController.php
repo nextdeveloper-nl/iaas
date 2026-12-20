@@ -13,7 +13,7 @@ use NextDeveloper\IAAS\Services\DigitalOceanConnectionService;
  * Bring-your-own DigitalOcean API token endpoints (read-only integration). Validates and
  * delegates only; see DigitalOceanConnectionService for what actually happens.
  */
-class DigitalOceanNodesController extends AbstractController
+class DigitalOceanCloudNodesController extends AbstractController
 {
     private $model = CloudNodes::class;
 
