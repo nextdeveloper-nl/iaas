@@ -16,6 +16,22 @@ class ComputeMembersPerspectiveTransformer extends AbstractComputeMembersPerspec
 {
 
     /**
+     * Secrets that must never leave the API. Stripped on every return path,
+     * including cache hits, because entries cached before this fix still
+     * contain the plaintext values.
+     */
+    private const HIDDEN_FIELDS = ['ssh_password', 'events_token'];
+
+    private function stripSecrets(array $transformed): array
+    {
+        foreach (self::HIDDEN_FIELDS as $field) {
+            unset($transformed[$field]);
+        }
+
+        return $transformed;
+    }
+
+    /**
      * @param ComputeMembersPerspective $model
      *
      * @return array
@@ -27,16 +43,16 @@ class ComputeMembersPerspectiveTransformer extends AbstractComputeMembersPerspec
         );
 
         if($transformed) {
-            return $transformed;
+            return $this->stripSecrets($transformed);
         }
 
-        $transformed = parent::transform($model);
+        $transformed = $this->stripSecrets(parent::transform($model));
 
         Cache::set(
             CacheHelper::getKey('ComputeMembersPerspective', $model->uuid, 'Transformed'),
             $transformed
         );
 
-        return $transformed;
+        return $this->stripSecrets($transformed);
     }
 }
