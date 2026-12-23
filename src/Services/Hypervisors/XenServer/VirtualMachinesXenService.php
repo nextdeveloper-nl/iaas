@@ -18,6 +18,7 @@ use NextDeveloper\IAAS\Database\Models\VirtualMachineBackups;
 use NextDeveloper\IAAS\Database\Models\VirtualMachines;
 use NextDeveloper\IAAS\Database\Models\VirtualNetworkCards;
 use NextDeveloper\IAAS\Exceptions\CannotConnectWithSshException;
+use NextDeveloper\IAAS\Services\GatewayConfigurationService;
 use NextDeveloper\IAAS\Services\RepositoriesService;
 use NextDeveloper\IAAS\Jobs\VirtualMachines\GenerateCloudInitImage;
 use NextDeveloper\IAAS\Services\RepositoryImagesService;
@@ -844,6 +845,19 @@ class VirtualMachinesXenService extends AbstractXenService
                 vm: $vm,
                 centralRepo: $centralRepo
             );
+
+            //  Firewall VMs also get their gateway configuration (gateway.json, schema v1) so the
+            //  agent can apply it on first boot. Later changes are pushed over NATS.
+            $gatewayConfiguration = GatewayConfigurationService::buildForVirtualMachine($vm);
+
+            if ($gatewayConfiguration !== null) {
+                $command .= $uploadConfig(
+                    filename: 'gateway.json',
+                    content: base64_encode(json_encode($gatewayConfiguration, JSON_UNESCAPED_SLASHES)),
+                    vm: $vm,
+                    centralRepo: $centralRepo
+                );
+            }
 
             //  Here we need to push the configs because the SSH cannot execute the commands if we push all the files at once. So we will push the files one by one and then we will create the iso file
             $result = self::performCommand($command, $centralRepo);

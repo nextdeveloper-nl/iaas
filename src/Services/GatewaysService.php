@@ -4,10 +4,10 @@ namespace NextDeveloper\IAAS\Services;
 
 use App\Services\IAAS\VirtualMachineServices;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
+use NextDeveloper\Commons\Exceptions\NotFoundException;
 use NextDeveloper\Commons\Helpers\MetaHelper;
 use NextDeveloper\IAAS\Actions\VirtualMachines\Commit;
-use NextDeveloper\IAAS\Contracts\FirewallRuleCapableInterface;
-use NextDeveloper\IAAS\Contracts\NatCapableInterface;
 use NextDeveloper\IAAS\Database\Models\Gateways;
 use NextDeveloper\IAAS\Database\Models\Networks;
 use NextDeveloper\IAAS\Database\Models\RepositoryImages;
@@ -186,79 +186,137 @@ class GatewaysService extends AbstractGatewaysService
         return $driver->healthCheck($gateway);
     }
 
-    /** @return \NextDeveloper\IAAS\ValueObjects\GatewayFirewallRule[] */
-    public static function listFirewallRules(string $gatewayRef): array
-    {
-        return self::firewallRuleDriver($gatewayRef, function ($driver, $gateway) {
-            return $driver->listRules($gateway);
-        });
-    }
+    // -- Configuration document (gateway.json, schema v1) ---------------------------------
+    //
+    //  Every write below only edits Gateways.gateway_data and saves it through update(). The
+    //  GatewaysObserver then validates the whole document (a bad edit is a 422 and nothing is
+    //  stored), bumps its revision, and queues the NATS push to the firewall agent. Nothing here
+    //  is vendor-specific.
 
-    public static function createFirewallRule(string $gatewayRef, array $rule): \NextDeveloper\IAAS\ValueObjects\GatewayFirewallRule
+    /**
+     * The complete configuration document as the agent receives it.
+     */
+    public static function getConfiguration(string $gatewayRef): array
     {
-        return self::firewallRuleDriver($gatewayRef, function ($driver, $gateway) use ($rule) {
-            return $driver->createRule($gateway, $rule);
-        });
-    }
-
-    public static function deleteFirewallRule(string $gatewayRef, string $ruleRef): bool
-    {
-        return self::firewallRuleDriver($gatewayRef, function ($driver, $gateway) use ($ruleRef) {
-            return $driver->deleteRule($gateway, $ruleRef);
-        });
-    }
-
-    /** @return \NextDeveloper\IAAS\ValueObjects\GatewayPortForward[] */
-    public static function listPortForwards(string $gatewayRef): array
-    {
-        return self::natDriver($gatewayRef, function ($driver, $gateway) {
-            return $driver->listPortForwards($gateway);
-        });
-    }
-
-    public static function createPortForward(string $gatewayRef, array $forward): \NextDeveloper\IAAS\ValueObjects\GatewayPortForward
-    {
-        return self::natDriver($gatewayRef, function ($driver, $gateway) use ($forward) {
-            return $driver->createPortForward($gateway, $forward);
-        });
-    }
-
-    public static function deletePortForward(string $gatewayRef, string $forwardRef): bool
-    {
-        return self::natDriver($gatewayRef, function ($driver, $gateway) use ($forwardRef) {
-            return $driver->deletePortForward($gateway, $forwardRef);
-        });
+        return GatewayConfigurationService::build(self::requireByRef($gatewayRef));
     }
 
     /**
-     * Resolves the gateway + its driver and runs $callback against it, guarding that the
-     * driver actually supports firewall-rule management (same instanceof-guard convention
-     * as VirtualMachineManager's snapshot/clone capability checks).
+     * Replaces the whole configuration. The body is a configuration document; its identity keys
+     * (schema_version, gateway) are ignored because the platform owns them.
      */
-    private static function firewallRuleDriver(string $gatewayRef, \Closure $callback)
+    public static function replaceConfiguration(string $gatewayRef, array $document, ?int $expectedRevision = null): array
     {
-        $gateway = self::getByRef($gatewayRef);
-        $driver = app(GatewayDriverManager::class)->requireAdapter($gateway);
+        $gateway = self::requireByRef($gatewayRef);
+        self::assertRevision($gateway, $expectedRevision);
 
-        if (!$driver instanceof FirewallRuleCapableInterface) {
-            throw new \Exception("Gateway type {$gateway->gateway_type} does not support firewall rule management");
-        }
+        unset($document['schema_version'], $document['gateway']);
 
-        return $callback($driver, $gateway);
+        return self::saveConfiguration($gateway, $document, null);
     }
 
     /**
-     * Same as firewallRuleDriver(), guarding NAT/port-forward capability instead.
+     * Reads one node (list, entity or object) of the configuration, e.g. "dhcp/servers/dh-0001".
+     *
+     * @throws NotFoundException
      */
-    private static function natDriver(string $gatewayRef, \Closure $callback)
+    public static function getConfigurationNode(string $gatewayRef, string $path): mixed
     {
-        $gateway = self::getByRef($gatewayRef);
-        $driver = app(GatewayDriverManager::class)->requireAdapter($gateway);
+        $gateway = self::requireByRef($gatewayRef);
 
-        if (!$driver instanceof NatCapableInterface) {
-            throw new \Exception("Gateway type {$gateway->gateway_type} does not support NAT/port-forward management");
+        try {
+            return GatewayConfigurationEditor::get(self::storedConfiguration($gateway), $path);
+        } catch (\OutOfBoundsException $e) {
+            throw new NotFoundException($e->getMessage());
+        }
+    }
+
+    /**
+     * Applies one edit - $operation is add (POST), put (PUT), patch (PATCH) or remove (DELETE) -
+     * and returns {revision, data}: the new revision and the node as it is now (null after remove).
+     *
+     * @throws NotFoundException    unknown path or missing entity
+     * @throws ValidationException  the edit is not allowed here, or the resulting document is invalid
+     */
+    public static function editConfiguration(string $gatewayRef, string $operation, string $path, array $payload = [], ?int $expectedRevision = null): array
+    {
+        $gateway = self::requireByRef($gatewayRef);
+        self::assertRevision($gateway, $expectedRevision);
+
+        try {
+            $document = match ($operation) {
+                'add'    => GatewayConfigurationEditor::add(self::storedConfiguration($gateway), $path, $payload),
+                'put'    => GatewayConfigurationEditor::put(self::storedConfiguration($gateway), $path, $payload),
+                'patch'  => GatewayConfigurationEditor::patch(self::storedConfiguration($gateway), $path, $payload),
+                'remove' => GatewayConfigurationEditor::remove(self::storedConfiguration($gateway), $path),
+            };
+        } catch (\OutOfBoundsException $e) {
+            throw new NotFoundException($e->getMessage());
+        } catch (\InvalidArgumentException $e) {
+            throw ValidationException::withMessages(['path' => [$e->getMessage()]]);
         }
 
-        return $callback($driver, $gateway);
+        //  An added entity gets its id generated by the editor; read it back from the saved document.
+        return self::saveConfiguration($gateway, $document, $operation === 'remove' ? null : $path, $operation === 'add' ? $payload : null);
+    }
+
+    private static function requireByRef(string $gatewayRef): Gateways
+    {
+        $gateway = self::getByRef($gatewayRef);
+
+        if (!$gateway) {
+            throw new NotFoundException('Gateway not found.');
+        }
+
+        return $gateway;
+    }
+
+    /** gateway_data in the current (v1) shape, without the identity keys the platform owns. */
+    private static function storedConfiguration(Gateways $gateway): array
+    {
+        $data = GatewayConfigurationService::normalize((array) ($gateway->gateway_data ?? []));
+
+        unset($data['schema_version']);
+
+        return $data;
+    }
+
+    /**
+     * Optimistic concurrency: a client that read revision N and sends it back gets a 409 when the
+     * configuration has moved on, instead of silently overwriting someone else's edit.
+     */
+    private static function assertRevision(Gateways $gateway, ?int $expected): void
+    {
+        if ($expected === null) {
+            return;
+        }
+
+        $current = max(1, GatewayConfigurationService::revisionOf((array) ($gateway->gateway_data ?? [])));
+
+        if ($expected !== $current) {
+            abort(409, "Gateway configuration is at revision {$current}, not {$expected}. Reload it and retry.");
+        }
+    }
+
+    private static function saveConfiguration(Gateways $gateway, array $document, ?string $path, ?array $added = null): array
+    {
+        //  The observer validates this on save (ValidationException -> 422) and bumps the revision.
+        $saved = self::update($gateway->uuid, ['gateway_data' => $document]);
+
+        $data = (array) ($saved->gateway_data ?? []);
+
+        $node = null;
+
+        if ($path !== null) {
+            //  After an add, the new entity sits at the end of the list - return it with its id.
+            $node = $added !== null
+                ? last((array) GatewayConfigurationEditor::get($data, $path))
+                : GatewayConfigurationEditor::get($data, $path);
+        }
+
+        return [
+            'revision' => max(1, GatewayConfigurationService::revisionOf($data)),
+            'data'     => $node,
+        ];
     }
 }

@@ -39,11 +39,7 @@ dispatches hypervisor drivers off `ComputePools.virtualization`.
 | File | Purpose |
 |---|---|
 | `Contracts/GatewayDriverInterface.php` | Mandatory: `bootstrap()`, `healthCheck()`, `applyConfiguration()`, `teardown()` |
-| `Contracts/FirewallRuleCapableInterface.php` | Optional: `listRules()`, `createRule()`, `deleteRule()` |
-| `Contracts/NatCapableInterface.php` | Optional: `listPortForwards()`, `createPortForward()`, `deletePortForward()` |
 | `ValueObjects/GatewayHealthStatus.php` | `{reachable, apiAuthOk, message}` |
-| `ValueObjects/GatewayFirewallRule.php` | Driver-agnostic rule shape |
-| `ValueObjects/GatewayPortForward.php` | Driver-agnostic NAT/port-forward shape |
 | `Services/Hypervisors/GatewayDriverManager.php` | Registry: `gateway_type` → driver class |
 | `Services/Hypervisors/PfSense/PfSenseGatewayDriver.php` | First concrete driver (pfSense) |
 | `config/gateway_drivers.php` | `platforms.pfsense.driver => PfSenseGatewayDriver::class` |
@@ -149,17 +145,11 @@ gateway's own driver — nothing above the driver layer is pfSense-specific.
 | Method | Route | Purpose |
 |---|---|---|
 | `GET` | `/iaas/gateways/{ref}/health` | Reachability + API-auth status |
-| `GET` | `/iaas/gateways/{ref}/firewall-rules` | List firewall rules |
-| `POST` | `/iaas/gateways/{ref}/firewall-rules` | Create a firewall rule |
-| `DELETE` | `/iaas/gateways/{ref}/firewall-rules/{rule}` | Delete a firewall rule |
-| `GET` | `/iaas/gateways/{ref}/port-forwards` | List NAT port-forwards |
-| `POST` | `/iaas/gateways/{ref}/port-forwards` | Create a NAT port-forward |
-| `DELETE` | `/iaas/gateways/{ref}/port-forwards/{forward}` | Delete a NAT port-forward |
 
-Backed by `GatewaysService::{getHealth,listFirewallRules,createFirewallRule,
-deleteFirewallRule,listPortForwards,createPortForward,deletePortForward}()`. Each
-throws a clear error if the resolved driver doesn't implement the relevant capability
-interface (e.g. a future firewall type that doesn't support NAT management).
+Firewall rules, NAT, DHCP, VPN and the rest of the firewall configuration are edited through the
+configuration document endpoints (`/iaas/gateways/{ref}/config/...`, see `gateway-config-schema.md`). The
+driver-backed `/firewall-rules` and `/port-forwards` endpoints, `FirewallRuleCapableInterface` and
+`NatCapableInterface` were removed in favour of them.
 
 ### 5. Locked down direct gateway creation
 
@@ -299,50 +289,20 @@ Once `api_auth_ok` is `true`, `ssh_username`/`ssh_password`/`api_token`/`api_url
 populated on `GET /iaas/gateways/{ref}` (visible to whoever can read that gateway —
 these aren't stripped on reads, only on writes from non-privileged callers).
 
-### Manage firewall rules
+### Manage firewall rules and NAT port-forwards
+
+Firewall rules, port-forwards and everything else are part of the gateway's configuration
+document - see `gateway-config-schema.md`:
 
 ```
-POST /iaas/gateways/{ref}/firewall-rules
-```
-```json
-{
-  "action": "pass",
-  "protocol": "tcp",
-  "source": "any",
-  "destination": "10.128.0.0/24",
-  "port": "443",
-  "description": "Allow HTTPS to internal web tier"
-}
-```
-```
-GET    /iaas/gateways/{ref}/firewall-rules
-DELETE /iaas/gateways/{ref}/firewall-rules/{rule}
+POST   /iaas/gateways/{ref}/config/firewall/rules             {"action":"pass","protocol":"tcp","destination_port":"443", ...}
+GET    /iaas/gateways/{ref}/config/firewall/rules
+PATCH  /iaas/gateways/{ref}/config/firewall/rules/{id}        {"action":"block"}
+DELETE /iaas/gateways/{ref}/config/firewall/rules/{id}
+POST   /iaas/gateways/{ref}/config/nat/port_forwards          {"protocol":"tcp","external_port":"8443","internal_ip":"10.128.0.10","internal_port":"443"}
 ```
 
-`action` accepts `pass`, `block`, or `reject`. `rule` in the delete path is the value
-returned as `ref` on each listed rule — pass it back untouched, it's the driver's own
-identifier, not something to construct yourself.
-
-### Manage NAT port-forwards
-
-```
-POST /iaas/gateways/{ref}/port-forwards
-```
-```json
-{
-  "protocol": "tcp",
-  "external_port": 8443,
-  "internal_ip": "10.128.0.10",
-  "internal_port": 443,
-  "description": "Forward to internal web server"
-}
-```
-```
-GET    /iaas/gateways/{ref}/port-forwards
-DELETE /iaas/gateways/{ref}/port-forwards/{forward}
-```
-
-Same `ref`-passthrough rule as firewall rules applies to `forward`.
+Rules can be edited in place; `{id}` is the entity's `uuid` from the document.
 
 ### Delete a gateway
 

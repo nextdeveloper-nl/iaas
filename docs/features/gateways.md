@@ -8,19 +8,19 @@ A gateway gives a network its own dedicated firewall appliance — provisioned a
 - Explicitly provision a gateway on demand for a network that doesn't have one — never got one automatically, or a previous one was deleted — refusing rather than duplicating if one already exists
 - Pick a specific firewall image (`iaas_repository_image_id`) instead of the deployment default, at creation time or when provisioning/replacing a gateway explicitly
 - Real, working admin credentials and API access populated automatically after first boot — no manual setup wizard
-- Self-service firewall-rule and NAT/port-forward management through our own API, translated per-driver to the underlying appliance's native config
+- Self-service management of the whole firewall configuration (rules, NAT, DHCP, VPN, users, certificates, load balancing, ...) through one vendor-neutral, versioned document: edited over REST, validated, shipped on the config ISO and pushed to the firewall agent over NATS (see `docs/gateways/gateway-config-schema.md`)
 - Clean teardown: deleting a gateway (or the network it belongs to) removes the firewall VM, its NICs/disks, and all gateway records — nothing is left orphaned
 - Built to support more than one firewall vendor: `gateway_type` selects a registered driver (see `config/gateway_drivers.php`), mirroring the same pattern already used for hypervisor drivers (see `docs/hypervisor-driver-architecture.md`)
 
 ## Architecture
 
-`NextDeveloper\IAAS\Services\Hypervisors\GatewayDriverManager` resolves a `Gateways.gateway_type` value to a driver class implementing `Contracts\GatewayDriverInterface` (bootstrap/healthCheck/applyConfiguration/teardown), with optional `FirewallRuleCapableInterface`/`NatCapableInterface` capabilities a driver can add if its backend supports them. `Services\Hypervisors\PfSense\PfSenseGatewayDriver` is the first concrete driver.
+`NextDeveloper\IAAS\Services\Hypervisors\GatewayDriverManager` resolves a `Gateways.gateway_type` value to a driver class implementing `Contracts\GatewayDriverInterface` (bootstrap/healthCheck/applyConfiguration/teardown). `Services\Hypervisors\PfSense\PfSenseGatewayDriver` is the first concrete driver.
 
 Provisioning logic lives in `GatewaysService::provisionForNetwork()`, shared by two entry points:
 - **Implicit** — `Actions\Networks\Create` provisions a gateway automatically for every new network, unless the request explicitly passed `create_gateway: false`.
 - **Explicit** — `Actions\Gateways\ProvisionGateway`, dispatched via `POST /iaas/networks/{ref}/do/provision-gateway`, for a network that needs a gateway added after the fact (or replaced — delete the existing one first, see `changes-and-usage.md`).
 
-Credentials can't be known synchronously at provisioning time (the VM hasn't booted yet), so `Jobs\Gateways\CollectGatewayCredentials` is dispatched with a delay, polls until the appliance is reachable, and runs the driver's `bootstrap()` to populate `ssh_username`/`ssh_password`/`ip_addr` on the `Gateways` row - by sending `pfsense.set_password` to the VM's own agent over NATS, not SSH, so no inbound connectivity to the appliance is ever needed - then confirms readiness over NATS the same way (firewall/NAT/health calls go through the same channel, not a REST API or SSH on the box).
+Credentials can't be known synchronously at provisioning time (the VM hasn't booted yet), so `Jobs\Gateways\CollectGatewayCredentials` is dispatched with a delay, polls until the appliance is reachable, and runs the driver's `bootstrap()` to populate `ssh_username`/`ssh_password`/`ip_addr` on the `Gateways` row - by sending `pfsense.set_password` to the VM's own agent over NATS, not SSH, so no inbound connectivity to the appliance is ever needed - then confirms readiness over NATS the same way (the health call goes through the same channel, not a REST API or SSH on the box).
 
 ## API Examples
 
@@ -30,35 +30,17 @@ Credentials can't be known synchronously at provisioning time (the VM hasn't boo
 POST /iaas/networks/{ref}/do/provision-gateway
 ```
 
-**Create a firewall rule**
+**Add a firewall rule / a NAT port-forward** (edits the configuration document; the firewall agent applies it)
 
 ```
-POST /iaas/gateways/{ref}/firewall-rules
+POST /iaas/gateways/{ref}/config/firewall/rules
+POST /iaas/gateways/{ref}/config/nat/port_forwards
 ```
 ```json
-{
-  "action": "pass",
-  "protocol": "tcp",
-  "source": "any",
-  "destination": "10.128.0.0/24",
-  "port": "443",
-  "description": "Allow HTTPS to internal web tier"
-}
-```
-
-**Create a NAT port-forward**
-
-```
-POST /iaas/gateways/{ref}/port-forwards
+{ "interface": "wan", "action": "pass", "protocol": "tcp", "source": "any", "destination": "10.128.0.0/24", "destination_port": "443", "description": "Allow HTTPS to internal web tier" }
 ```
 ```json
-{
-  "protocol": "tcp",
-  "external_port": 8443,
-  "internal_ip": "10.128.0.10",
-  "internal_port": 443,
-  "description": "Forward to internal web server"
-}
+{ "interface": "wan", "protocol": "tcp", "external_port": "8443", "internal_ip": "10.128.0.10", "internal_port": "443", "description": "Forward to internal web server" }
 ```
 
 **Check gateway health**

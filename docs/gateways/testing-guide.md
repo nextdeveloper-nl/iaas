@@ -282,45 +282,25 @@ Run Test 1 again. Expect:
 
 Revert the config change afterward.
 
-## Test 5 — Firewall rules
+## Test 5 — Firewall rules and port forwards (configuration document)
 
 Once a gateway is healthy (`api_auth_ok: true`):
 ```
-POST /iaas/gateways/{ref}/firewall-rules
-{
-  "action": "pass",
-  "protocol": "tcp",
-  "source": "any",
-  "destination": "10.128.0.0/24",
-  "port": "443",
-  "description": "test rule"
-}
+POST /iaas/gateways/{ref}/config/firewall/rules
+{ "interface": "wan", "action": "pass", "protocol": "tcp", "source": "any", "destination": "10.128.0.0/24", "destination_port": "443", "description": "test rule" }
 ```
 ```
-GET /iaas/gateways/{ref}/firewall-rules
+GET /iaas/gateways/{ref}/config/firewall/rules
 ```
-Confirm the created rule appears in the list with a `ref`, and — if you have
-console/VPN access to the appliance — that it actually shows up in pfSense's own
-Firewall → Rules UI. Then:
+Confirm the rule is listed with a generated `uuid`, that `gateway.revision` went up by one
+(`GET .../config`), and — once the agent has applied it — that it shows up in pfSense's own
+Firewall → Rules UI. Then edit and delete it:
 ```
-DELETE /iaas/gateways/{ref}/firewall-rules/{ref}
+PATCH  /iaas/gateways/{ref}/config/firewall/rules/{uuid}   {"action":"block"}
+DELETE /iaas/gateways/{ref}/config/firewall/rules/{uuid}
 ```
-and confirm it's gone from both the list and pfSense's UI.
-
-## Test 6 — Port forwards
-
-Same shape as Test 5, against `/iaas/gateways/{ref}/port-forwards`:
-```
-POST /iaas/gateways/{ref}/port-forwards
-{
-  "protocol": "tcp",
-  "external_port": 8443,
-  "internal_ip": "10.128.0.10",
-  "internal_port": 443,
-  "description": "test forward"
-}
-```
-Verify in pfSense's Firewall → NAT → Port Forward UI, then delete and re-verify.
+Same shape for port forwards against `.../config/nat/port_forwards` (verify in Firewall → NAT →
+Port Forward). An invalid body (bad CIDR, unknown interface) must answer 422 and change nothing.
 
 ## Test 7 — Deletion cascade
 

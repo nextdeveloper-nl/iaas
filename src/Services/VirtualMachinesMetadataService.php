@@ -204,12 +204,16 @@ class VirtualMachinesMetadataService extends AbstractVirtualMachinesService
         if (self::isPfSenseCe($vm)) {
             $allowedOperations = array_merge($allowedOperations, [
                 'pfsense.set_password',
-                'pfsense.firewall.list',
-                'pfsense.firewall.create',
-                'pfsense.firewall.delete',
-                'pfsense.nat.list',
-                'pfsense.nat.create',
-                'pfsense.nat.delete',
+            ]);
+        }
+
+        //  Vendor-neutral operations for every firewall agent (pfSense, StratumFW, ...): whole-document
+        //  desired-state apply/read for gateway.json (schema v1), used by the NATS push on gateway_data
+        //  changes (see Jobs\Gateways\PushGatewayConfiguration).
+        if (GatewayConfigurationService::isFirewall($vm)) {
+            $allowedOperations = array_merge($allowedOperations, [
+                'firewall.config.apply',
+                'firewall.config.get',
             ]);
         }
 

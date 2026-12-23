@@ -6,14 +6,11 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use NextDeveloper\Events\Exceptions\AgentTimeoutException;
 use NextDeveloper\Events\Services\AgentCommandService;
-use NextDeveloper\IAAS\Contracts\FirewallRuleCapableInterface;
 use NextDeveloper\IAAS\Contracts\GatewayDriverInterface;
-use NextDeveloper\IAAS\Contracts\NatCapableInterface;
 use NextDeveloper\IAAS\Database\Models\Gateways;
+use NextDeveloper\IAAS\Services\GatewayConfigurationService;
 use NextDeveloper\IAAS\Services\GatewaysService;
-use NextDeveloper\IAAS\ValueObjects\GatewayFirewallRule;
 use NextDeveloper\IAAS\ValueObjects\GatewayHealthStatus;
-use NextDeveloper\IAAS\ValueObjects\GatewayPortForward;
 
 /**
  * First concrete GatewayDriverInterface implementation, registered under the "pfsense"
@@ -25,7 +22,7 @@ use NextDeveloper\IAAS\ValueObjects\GatewayPortForward;
  * which is also why bootstrap() doesn't need to authenticate with any existing/factory
  * credentials before rotating the password.
  */
-class PfSenseGatewayDriver implements GatewayDriverInterface, FirewallRuleCapableInterface, NatCapableInterface
+class PfSenseGatewayDriver implements GatewayDriverInterface
 {
     /**
      * pfSense CE's default admin account name - assumed for a gateway that hasn't had
@@ -104,90 +101,14 @@ class PfSenseGatewayDriver implements GatewayDriverInterface, FirewallRuleCapabl
 
     public function applyConfiguration(Gateways $gateway): void
     {
-        $desired = $gateway->gateway_data ?? [];
-
-        foreach ($desired['rules'] ?? [] as $rule) {
-            $this->createRule($gateway, $rule);
-        }
-
-        foreach ($desired['nat'] ?? [] as $forward) {
-            $this->createPortForward($gateway, $forward);
-        }
+        //  One vendor-neutral document for every firewall; the agent translates it to pfSense.
+        GatewayConfigurationService::push($gateway);
     }
 
     public function teardown(Gateways $gateway): void
     {
         //  No controller/license to deregister from for a standalone pfSense CE
         //  appliance - the VM teardown that follows this call is sufficient.
-    }
-
-    // -- FirewallRuleCapableInterface ---------------------------------------------------
-
-    public function listRules(Gateways $gateway): array
-    {
-        $output = $this->agentSend($gateway, 'pfsense.firewall.list');
-
-        return array_map(fn (array $r) => $this->toFirewallRule($r), $output['rules'] ?? []);
-    }
-
-    public function createRule(Gateways $gateway, array $rule): GatewayFirewallRule
-    {
-        $params = [
-            'interface'        => $rule['interface'] ?? 'wan',
-            'action'           => $rule['action'] ?? 'pass',
-            'protocol'         => $rule['protocol'] ?? null,
-            'source'           => $rule['source'] ?? 'any',
-            'destination'      => $rule['destination'] ?? 'any',
-            'destination_port' => $rule['port'] ?? null,
-            'description'      => $rule['description'] ?? null,
-        ];
-
-        //  pfsense.firewall.create only returns the new tracker, not the full rule - build
-        //  the value object from what we sent rather than re-parsing the output.
-        $output = $this->agentSend($gateway, 'pfsense.firewall.create', $params);
-
-        return $this->toFirewallRule(['tracker' => $output['tracker'] ?? null] + $params);
-    }
-
-    public function deleteRule(Gateways $gateway, string $ruleRef): bool
-    {
-        $this->agentSend($gateway, 'pfsense.firewall.delete', ['tracker' => $ruleRef]);
-
-        return true;
-    }
-
-    // -- NatCapableInterface ------------------------------------------------------------
-
-    public function listPortForwards(Gateways $gateway): array
-    {
-        $output = $this->agentSend($gateway, 'pfsense.nat.list');
-
-        return array_map(fn (array $f) => $this->toPortForward($f), $output['port_forwards'] ?? []);
-    }
-
-    public function createPortForward(Gateways $gateway, array $forward): GatewayPortForward
-    {
-        $params = [
-            'interface'        => $forward['interface'] ?? 'wan',
-            'protocol'         => $forward['protocol'] ?? 'tcp',
-            'destination_port' => $forward['external_port'] ?? null,
-            'target_ip'        => $forward['internal_ip'] ?? null,
-            'target_port'      => $forward['internal_port'] ?? null,
-            'description'      => $forward['description'] ?? null,
-        ];
-
-        //  pfsense.nat.create only returns the new tracker, not the full forward - build
-        //  the value object from what we sent rather than re-parsing the output.
-        $output = $this->agentSend($gateway, 'pfsense.nat.create', $params);
-
-        return $this->toPortForward(['tracker' => $output['tracker'] ?? null] + $params);
-    }
-
-    public function deletePortForward(Gateways $gateway, string $forwardRef): bool
-    {
-        $this->agentSend($gateway, 'pfsense.nat.delete', ['tracker' => $forwardRef]);
-
-        return true;
     }
 
     // -- internals ------------------------------------------------------------------
@@ -230,32 +151,5 @@ class PfSenseGatewayDriver implements GatewayDriverInterface, FirewallRuleCapabl
         $ip = $wanNic?->ipAddresses()->first()?->ip_addr;
 
         return $ip ? explode('/', $ip)[0] : null;
-    }
-
-    private function toFirewallRule(array $data): GatewayFirewallRule
-    {
-        return new GatewayFirewallRule(
-            ref: (string) ($data['tracker'] ?? ''),
-            action: $data['action'] ?? 'pass',
-            protocol: $data['protocol'] ?? 'any',
-            source: $data['source'] ?? null,
-            destination: $data['destination'] ?? null,
-            port: $data['destination_port'] ?? null,
-            description: $data['description'] ?? null,
-            extra: $data,
-        );
-    }
-
-    private function toPortForward(array $data): GatewayPortForward
-    {
-        return new GatewayPortForward(
-            ref: (string) ($data['tracker'] ?? ''),
-            protocol: $data['protocol'] ?? 'tcp',
-            externalPort: (int) ($data['destination_port'] ?? 0),
-            internalIp: $data['target_ip'] ?? '',
-            internalPort: (int) ($data['target_port'] ?? 0),
-            description: $data['description'] ?? null,
-            extra: $data,
-        );
     }
 }
