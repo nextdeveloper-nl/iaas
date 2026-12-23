@@ -64,16 +64,24 @@ class WarmMigrationPlanService
     }
 
     /**
-     * Approves a plan: creates the migration record and marks it as warm.
+     * Approves a migration: creates the migration record and marks it as warm.
      *
-     * @param array       $plan       the plan returned by propose()
-     * @param string      $nfsShare   server:/path mounted on both hosts, used for the snapshot export and the deltas
-     * @param int         $rounds     delta rounds the pre-seed runs after the seed
-     * @param Carbon|null $cutoverAt  when the downtime phase should start by itself (null = the operator starts it)
+     * The plan is NOT taken from the caller. It is computed again here from the ids (the same way propose() does),
+     * because the plan is stored on the record and the migration service later reads and acts on it. A client that
+     * could send its own plan could write execution state into it (target_vm_uuid, vdi_uuid_map, warm, ...), for
+     * example a VM uuid that abort() would then uninstall on the target host.
+     *
+     * @param array $input vm_id, target_compute_member_id, optional target_storage_volume_id / preferred_storage_type,
+     *                     nfs_share, optional rounds and cutover_at (ISO 8601, in the future)
      */
-    public static function approve(array $plan, string $nfsShare, int $rounds = self::DEFAULT_ROUNDS, ?Carbon $cutoverAt = null): VirtualMachineMigrations
+    public static function approve(array $input): VirtualMachineMigrations
     {
         self::assertOperator();
+
+        $nfsShare  = (string) ($input['nfs_share'] ?? '');
+        $rounds    = (int) ($input['rounds'] ?? self::DEFAULT_ROUNDS);
+        $cutoverAt = !empty($input['cutover_at']) ? Carbon::parse($input['cutover_at']) : null;
+
         self::assertNfsShare($nfsShare);
 
         if ($rounds < 0 || $rounds > self::MAX_ROUNDS) {
@@ -84,8 +92,15 @@ class WarmMigrationPlanService
             throw new \InvalidArgumentException('cutover_at must be in the future.');
         }
 
-        if (empty($plan['vm']['id'])) {
-            throw new \InvalidArgumentException('The plan does not contain a virtual machine.');
+        $vm   = self::findVm($input['vm_id']);
+        $plan = EvacuationService::proposePlan(
+            $vm,
+            self::findComputeMember($input['target_compute_member_id']),
+            self::storageOptions($vm, $input)
+        );
+
+        if (!$plan['is_feasible']) {
+            throw new \InvalidArgumentException('The plan is not feasible: ' . implode(' | ', $plan['warnings']));
         }
 
         //  One migration at a time per VM: a second record would race the first one over the same snapshots.

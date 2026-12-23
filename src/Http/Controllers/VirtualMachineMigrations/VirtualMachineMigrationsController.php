@@ -470,32 +470,32 @@ class VirtualMachineMigrationsController extends AbstractController
     /**
      * POST /iaas/virtual-machine-migrations/warm/approve
      *
-     * Approves a plan and creates the warm migration record. Nothing is copied yet; call /warm/start for that.
+     * Creates the warm migration record. Nothing is copied yet; call /warm/start for that. The plan is computed
+     * again on the server from the ids below (it is never taken from the request), so it matches what propose
+     * would return right now.
      *
      * Body params:
-     *   plan        object   required  The plan returned by /warm/propose
-     *   nfs_share   string   required  server:/path, mounted on both hosts (snapshot export and deltas)
-     *   rounds      integer  optional  Delta rounds after the seed, default 2
-     *   cutover_at  string   optional  ISO 8601 time in the future; the downtime phase then starts by itself
+     *   vm_id                      string   required  UUID of the VirtualMachine
+     *   target_compute_member_id   string   required  UUID of the target ComputeMember
+     *   target_storage_volume_id   string   optional  UUID of the storage volume (SR) for all disks on the target
+     *   preferred_storage_type     string   optional  e.g. local, ssd (ignored when target_storage_volume_id is given)
+     *   nfs_share                  string   required  server:/path, mounted on both hosts (snapshot export and deltas)
+     *   rounds                     integer  optional  Delta rounds after the seed, default 2
+     *   cutover_at                 string   optional  ISO 8601 time in the future; the downtime phase then starts by itself
      */
     public function warmApprove(Request $request)
     {
         $input = $request->validate([
-            'plan'             => 'required|array',
-            'plan.is_feasible' => 'required|boolean',
-            'nfs_share'        => 'required|string',
-            'rounds'           => 'sometimes|integer|min:0|max:' . WarmMigrationPlanService::MAX_ROUNDS,
-            'cutover_at'       => 'sometimes|nullable|date',
+            'vm_id'                    => 'required|string',
+            'target_compute_member_id' => 'required|string',
+            'target_storage_volume_id' => 'sometimes|nullable|string',
+            'preferred_storage_type'   => 'sometimes|nullable|string',
+            'nfs_share'                => 'required|string',
+            'rounds'                   => 'sometimes|integer|min:0|max:' . WarmMigrationPlanService::MAX_ROUNDS,
+            'cutover_at'               => 'sometimes|nullable|date',
         ]);
 
-        $migration = WarmMigrationPlanService::approve(
-            $input['plan'],
-            $input['nfs_share'],
-            (int) ($input['rounds'] ?? WarmMigrationPlanService::DEFAULT_ROUNDS),
-            !empty($input['cutover_at']) ? Carbon::parse($input['cutover_at']) : null
-        );
-
-        return ResponsableFactory::makeResponse($this, $migration);
+        return ResponsableFactory::makeResponse($this, WarmMigrationPlanService::approve($input));
     }
 
     /**

@@ -35,9 +35,12 @@ Returns the plan. Check `is_feasible` and `warnings`.
 
 ```http
 POST /iaas/virtual-machine-migrations/warm/approve
-{ "plan": { ...the plan from propose... }, "nfs_share": "10.1.32.140:/storage/vm-migrate", "rounds": 2, "cutover_at": "2026-12-24T02:00:00+03:00" }
+{ "vm_id": "<vm uuid>", "target_compute_member_id": "<compute member uuid>", "target_storage_volume_id": "<sr uuid, optional>",
+  "nfs_share": "10.1.32.140:/storage/vm-migrate", "rounds": 2, "cutover_at": "2026-12-24T02:00:00+03:00" }
 ```
-`rounds` (default 2) is the number of delta rounds after the seed; `cutover_at` is optional and must be in the future.
+The plan is computed again on the server from these ids and is never taken from the request. It is refused when it is
+not feasible. `rounds` (default 2) is the number of delta rounds after the seed; `cutover_at` is optional and must be
+in the future.
 
 ```http
 POST /iaas/virtual-machine-migrations/<migration id>/warm/start
@@ -55,6 +58,14 @@ GET  /iaas/virtual-machine-migrations/<migration id>/warm
 ## Queue
 
 `WarmPreSeed` and `WarmCutover` can run for hours. The default queue connections use `retry_after = 3900`, so a
-longer job would be handed to a second worker. When `config('queue.connections.redis-migration')` exists, the actions
-use that connection and the `iaas-migration` queue; add the connection with a `retry_after` above the 6 h action
-timeout (for example 25000) and a worker for `--queue=iaas-migration`. Without it they run on the normal `iaas` queue.
+longer job would be handed to a second worker and the migration would run twice. They therefore have their own queue:
+
+* connection `redis-migration` in the main project's `config/queue.php`: queue `iaas-migration`, `retry_after = 25000`
+  (above the 6 h action timeout);
+* a supervisor program `iaas-migration` (`queue:work redis-migration --queue=iaas-migration --timeout=21600`).
+
+The actions use it when that connection exists **and** the default queue connection is redis. Otherwise (local sync or
+database queue, or a deployment without the connection) they run on the normal `iaas` queue.
+
+A deploy that restarts the container while a migration step runs interrupts it. The step flag stays set; use
+`abort` with `force: true` and start again. Avoid deploying during a migration.

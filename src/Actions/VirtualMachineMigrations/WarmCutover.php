@@ -41,10 +41,16 @@ class WarmCutover extends AbstractAction
         parent::__construct($params, $previous);
     }
 
-    /** Long warm steps go to their own queue connection (high retry_after) when the deployment has one. */
+    /**
+     * Long warm steps go to their own queue (iaas-migration) on the 'redis-migration' connection, whose retry_after
+     * is above the action timeout, when the deployment has both: that connection is defined and the default queue
+     * connection is redis too (a local sync/database setup has no such worker, so the action stays on the iaas queue).
+     */
     public static function routeToMigrationQueue(AbstractAction $action): void
     {
-        if (config('queue.connections.redis-migration')) {
+        $defaultDriver = config('queue.connections.' . config('queue.default') . '.driver');
+
+        if (config('queue.connections.redis-migration') && $defaultDriver === 'redis') {
             $action->onConnection('redis-migration');
             $action->queue = 'iaas-migration';
             return;

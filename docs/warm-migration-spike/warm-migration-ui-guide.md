@@ -44,11 +44,14 @@ cutover time.
    When no storage is chosen, each local disk goes to a local SR of the same type on the target. To put everything on
    one storage, send `target_storage_volume_id`. To choose by type, send `preferred_storage_type` (for example `ssd`).
 
-2. When the operator confirms, call **approve**. It saves the migration, still without copying anything.
+2. When the operator confirms, call **approve**. It saves the migration, still without copying anything. Send the
+   same ids as for propose, not the plan: the server computes the plan again and refuses it if it is no longer feasible.
    `POST /iaas/virtual-machine-migrations/warm/approve`
    ```json
    {
-     "plan": { "...the whole plan object from propose, unchanged..." },
+     "vm_id": "<vm uuid>",
+     "target_compute_member_id": "<host uuid>",
+     "target_storage_volume_id": "<sr uuid, optional>",
      "nfs_share": "10.1.32.140:/storage/vm-migrate",
      "rounds": 2,
      "cutover_at": "2026-12-24T02:00:00+03:00"
@@ -61,8 +64,8 @@ cutover time.
    - `cutover_at`: optional, ISO 8601, must be in the future. With it the platform shuts the VM down and switches by
      itself at that time. Without it the operator presses a button.
    Response: the migration object. Keep its `uuid`: every later call uses it as `{id}`.
-   Errors (HTTP 422/500 with a message): not feasible, VM already has an unfinished migration, bad `nfs_share`,
-   `cutover_at` in the past. Show the message as is.
+   Errors (HTTP 422/500 with a message): not feasible (the warnings are in the message), VM already has an unfinished
+   migration, bad `nfs_share`, `cutover_at` in the past. Show the message as is.
 
 ### B. Start (the migration page, state "planned")
 Button **Start preparing**: `POST /iaas/virtual-machine-migrations/{id}/warm/start` returns `{ "action_id": "..." }`.
