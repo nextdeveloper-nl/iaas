@@ -12,6 +12,8 @@ use NextDeveloper\IAAS\Database\Models\VirtualMachineMigrations;
 use NextDeveloper\IAAS\Database\Models\VirtualMachines;
 use NextDeveloper\IAAS\Services\Hypervisors\EvacuationService;
 use NextDeveloper\IAAS\Services\Hypervisors\XenServer\MigrationService;
+use NextDeveloper\IAAS\Services\Hypervisors\XenServer\WarmMigrationPlanService;
+use Carbon\Carbon;
 use NextDeveloper\IAAS\Services\VirtualMachineMigrationsService;
 use NextDeveloper\IAAS\Http\Requests\VirtualMachineMigrations\VirtualMachineMigrationsCreateRequest;
 use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
@@ -436,6 +438,150 @@ class VirtualMachineMigrationsController extends AbstractController
         $service->run($migration);
 
         return ResponsableFactory::makeResponse($this, $migration->fresh());
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // WARM MIGRATION (plan, schedule and trigger; the work itself runs in queued actions)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * POST /iaas/virtual-machine-migrations/warm/propose
+     *
+     * Proposes a warm migration plan without any database change.
+     *
+     * Body params:
+     *   vm_id                      string  required  UUID of the VirtualMachine
+     *   target_compute_member_id   string  required  UUID of the target ComputeMember
+     *   target_storage_volume_id   string  optional  UUID of the storage volume (SR) for all disks on the target
+     *   preferred_storage_type     string  optional  e.g. local, ssd (ignored when target_storage_volume_id is given)
+     */
+    public function warmPropose(Request $request)
+    {
+        $input = $request->validate([
+            'vm_id'                    => 'required|string',
+            'target_compute_member_id' => 'required|string',
+            'target_storage_volume_id' => 'sometimes|nullable|string',
+            'preferred_storage_type'   => 'sometimes|nullable|string',
+        ]);
+
+        return response()->json(WarmMigrationPlanService::propose($input));
+    }
+
+    /**
+     * POST /iaas/virtual-machine-migrations/warm/approve
+     *
+     * Approves a plan and creates the warm migration record. Nothing is copied yet; call /warm/start for that.
+     *
+     * Body params:
+     *   plan        object   required  The plan returned by /warm/propose
+     *   nfs_share   string   required  server:/path, mounted on both hosts (snapshot export and deltas)
+     *   rounds      integer  optional  Delta rounds after the seed, default 2
+     *   cutover_at  string   optional  ISO 8601 time in the future; the downtime phase then starts by itself
+     */
+    public function warmApprove(Request $request)
+    {
+        $input = $request->validate([
+            'plan'             => 'required|array',
+            'plan.is_feasible' => 'required|boolean',
+            'nfs_share'        => 'required|string',
+            'rounds'           => 'sometimes|integer|min:0|max:' . WarmMigrationPlanService::MAX_ROUNDS,
+            'cutover_at'       => 'sometimes|nullable|date',
+        ]);
+
+        $migration = WarmMigrationPlanService::approve(
+            $input['plan'],
+            $input['nfs_share'],
+            (int) ($input['rounds'] ?? WarmMigrationPlanService::DEFAULT_ROUNDS),
+            !empty($input['cutover_at']) ? Carbon::parse($input['cutover_at']) : null
+        );
+
+        return ResponsableFactory::makeResponse($this, $migration);
+    }
+
+    /**
+     * POST /iaas/virtual-machine-migrations/{ref}/warm/start
+     *
+     * Phase 1: seed copy and delta rounds while the VM keeps running. Returns the action id.
+     */
+    public function warmStart($ref)
+    {
+        $actionId = WarmMigrationPlanService::start($this->resolveMigration($ref));
+
+        return $this->withArray(['action_id' => $actionId]);
+    }
+
+    /**
+     * POST /iaas/virtual-machine-migrations/{ref}/warm/cutover
+     *
+     * Phase 2 right now: shutdown, final delta, start on the target. This is the downtime. Returns the action id.
+     */
+    public function warmCutover($ref)
+    {
+        $actionId = WarmMigrationPlanService::cutoverNow($this->resolveMigration($ref));
+
+        return $this->withArray(['action_id' => $actionId]);
+    }
+
+    /**
+     * POST /iaas/virtual-machine-migrations/{ref}/warm/reschedule
+     *
+     * Body params:
+     *   cutover_at  string|null  ISO 8601 time in the future, or null to remove the schedule
+     */
+    public function warmReschedule($ref, Request $request)
+    {
+        $input = $request->validate([
+            'cutover_at' => 'present|nullable|date',
+        ]);
+
+        $migration = $this->resolveMigration($ref);
+
+        $actionId = WarmMigrationPlanService::reschedule(
+            $migration,
+            !empty($input['cutover_at']) ? Carbon::parse($input['cutover_at']) : null
+        );
+
+        return $this->withArray([
+            'action_id' => $actionId,
+            'status'    => WarmMigrationPlanService::status($migration->fresh()),
+        ]);
+    }
+
+    /**
+     * POST /iaas/virtual-machine-migrations/{ref}/warm/abort
+     *
+     * Discards a pre-seed (target VM and snapshots). Refused once the database was synced.
+     *
+     * Body params:
+     *   force  boolean  optional  abort even though a step is flagged as running (its worker died)
+     */
+    public function warmAbort($ref, Request $request)
+    {
+        $migration = WarmMigrationPlanService::abort($this->resolveMigration($ref), $request->boolean('force'));
+
+        return ResponsableFactory::makeResponse($this, $migration);
+    }
+
+    /**
+     * POST /iaas/virtual-machine-migrations/{ref}/warm/cleanup
+     *
+     * Removes the source snapshots once the VM is confirmed healthy on the target.
+     */
+    public function warmCleanup($ref)
+    {
+        $migration = WarmMigrationPlanService::cleanup($this->resolveMigration($ref));
+
+        return ResponsableFactory::makeResponse($this, $migration);
+    }
+
+    /**
+     * GET /iaas/virtual-machine-migrations/{ref}/warm
+     *
+     * Progress, current step, warm phase, delta rounds, scheduled cutover time and the downtime once finished.
+     */
+    public function warmStatus($ref)
+    {
+        return response()->json(WarmMigrationPlanService::status($this->resolveMigration($ref)));
     }
 
     // ─────────────────────────────────────────────────────────────────────────

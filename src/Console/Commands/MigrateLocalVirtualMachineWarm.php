@@ -10,6 +10,7 @@ use NextDeveloper\IAAS\Database\Models\VirtualMachineMigrations;
 use NextDeveloper\IAAS\Database\Models\VirtualMachines;
 use NextDeveloper\IAAS\Services\Hypervisors\EvacuationService;
 use NextDeveloper\IAAS\Services\Hypervisors\XenServer\WarmLocalDiskMigrationService;
+use NextDeveloper\IAAS\Services\Hypervisors\XenServer\WarmMigrationPlanService;
 use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
 use NextDeveloper\IAM\Helpers\UserHelper;
 
@@ -451,37 +452,12 @@ class MigrateLocalVirtualMachineWarm extends Command
     }
 
     /**
-     * Builds disk_storage_type options so EvacuationService maps each local disk
-     * to a matching local SR on the target instead of falling back to NFS.
-     * NFS extra disks are left unforced so the plan's default matching applies.
+     * Per-disk local storage types for the plan (shared with the REST API, see
+     * WarmMigrationPlanService::localDiskStorageOptions()).
      */
     private function buildStorageOptions(VirtualMachines $vm): array
     {
-        $disks = VirtualDiskImages::withoutGlobalScope(AuthorizationScope::class)
-            ->where('iaas_virtual_machine_id', $vm->id)
-            ->where('is_cdrom', false)
-            ->whereNull('deleted_at')
-            ->get();
-
-        $perDiskTypes = [];
-
-        foreach ($disks as $disk) {
-            if (!$disk->iaas_storage_volume_id) {
-                continue;
-            }
-
-            $sv = StorageVolumes::withoutGlobalScope(AuthorizationScope::class)
-                ->where('id', $disk->iaas_storage_volume_id)
-                ->first();
-
-            if ($sv && $sv->disk_physical_type !== 'nfs') {
-                // Force this local disk to map to a matching local SR on the target.
-                $perDiskTypes[$disk->uuid] = $sv->disk_physical_type;
-            }
-            // NFS extra disks: omit — plan's default type-matching handles them.
-        }
-
-        return empty($perDiskTypes) ? [] : ['disk_storage_type' => $perDiskTypes];
+        return WarmMigrationPlanService::localDiskStorageOptions($vm);
     }
 
     private function resolveVmAndTarget(): array

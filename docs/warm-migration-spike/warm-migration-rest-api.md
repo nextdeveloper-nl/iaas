@@ -1,0 +1,60 @@
+# Warm migration over the REST API
+
+Plan, schedule and trigger a warm VM migration (snapshot copy while the VM runs, then only the delta during the
+downtime) without logging into a container. It does the same as `php artisan leo:migrate-local-vm-warm`; the copy
+itself runs in queued actions, never inside the HTTP request.
+
+All routes are under `/iaas/virtual-machine-migrations` and need the `datacenter-admin` or `cloud-node-admin` role.
+Ids in request bodies are UUIDs and are named `*_id`.
+
+## Flow
+
+```
+propose  ->  approve (optional cutover_at)  ->  start  ->  [rounds run, VM keeps running]  ->  cutover  ->  cleanup
+                                                                   ^ by itself at cutover_at, or call /warm/cutover
+```
+
+| Call | Purpose |
+|------|---------|
+| `POST /warm/propose` | Dry plan, no database change. |
+| `POST /warm/approve` | Creates the warm migration record. Nothing is copied yet. |
+| `POST /{id}/warm/start` | Phase 1: seed + delta rounds (the VM keeps running). Returns `action_id`. |
+| `POST /{id}/warm/cutover` | Phase 2 now: shutdown, final delta, start on the target (the downtime). Returns `action_id`. |
+| `POST /{id}/warm/reschedule` | Move or clear (`null`) the planned cutover time. |
+| `GET  /{id}/warm` | Progress, phase, rounds, planned cutover time, downtime when finished. |
+| `POST /{id}/warm/abort` | Discard a pre-seed (target VM + snapshots). Refused after the database sync. `force: true` clears a step flag left by a dead worker. |
+| `POST /{id}/warm/cleanup` | Remove the source snapshots after the VM is confirmed healthy on the target. |
+
+## Example
+
+```http
+POST /iaas/virtual-machine-migrations/warm/propose
+{ "vm_id": "<vm uuid>", "target_compute_member_id": "<compute member uuid>", "target_storage_volume_id": "<sr uuid, optional>" }
+```
+Returns the plan. Check `is_feasible` and `warnings`.
+
+```http
+POST /iaas/virtual-machine-migrations/warm/approve
+{ "plan": { ...the plan from propose... }, "nfs_share": "10.1.32.140:/storage/vm-migrate", "rounds": 2, "cutover_at": "2026-12-24T02:00:00+03:00" }
+```
+`rounds` (default 2) is the number of delta rounds after the seed; `cutover_at` is optional and must be in the future.
+
+```http
+POST /iaas/virtual-machine-migrations/<migration id>/warm/start
+GET  /iaas/virtual-machine-migrations/<migration id>/warm
+```
+
+## Scheduled cutover
+
+* The cutover is queued by the pre-seed when it finishes, delayed until `cutover_at`.
+* It only runs if the migration still has that very time, is `seeded` and no other step runs. Rescheduling, clearing
+  the time, a manual cutover or an abort leaves the old delayed action with nothing to do.
+* If the pre-seed finishes **after** `cutover_at`, the VM is not shut down by itself: `step_message` says so and the
+  operator calls `/warm/cutover` or `/warm/reschedule`.
+
+## Queue
+
+`WarmPreSeed` and `WarmCutover` can run for hours. The default queue connections use `retry_after = 3900`, so a
+longer job would be handed to a second worker. When `config('queue.connections.redis-migration')` exists, the actions
+use that connection and the `iaas-migration` queue; add the connection with a `retry_after` above the 6 h action
+timeout (for example 25000) and a worker for `--queue=iaas-migration`. Without it they run on the normal `iaas` queue.

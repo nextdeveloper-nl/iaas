@@ -1,0 +1,431 @@
+<?php
+
+namespace NextDeveloper\IAAS\Services\Hypervisors\XenServer;
+
+use Carbon\Carbon;
+use Illuminate\Support\Facades\Log;
+use NextDeveloper\Commons\Exceptions\NotAllowedException;
+use NextDeveloper\IAAS\Actions\VirtualMachineMigrations\WarmCutover;
+use NextDeveloper\IAAS\Actions\VirtualMachineMigrations\WarmPreSeed;
+use NextDeveloper\IAAS\Database\Models\ComputeMembers;
+use NextDeveloper\IAAS\Database\Models\StorageVolumes;
+use NextDeveloper\IAAS\Database\Models\VirtualDiskImages;
+use NextDeveloper\IAAS\Database\Models\VirtualMachineMigrations;
+use NextDeveloper\IAAS\Database\Models\VirtualMachines;
+use NextDeveloper\IAAS\Services\Hypervisors\EvacuationService;
+use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
+use NextDeveloper\IAM\Helpers\UserHelper;
+
+/**
+ * Plans and triggers warm (snapshot + delta) VM migrations for the REST API.
+ *
+ * The step-by-step logic lives in WarmLocalDiskMigrationService; this class only does what the
+ * `leo:migrate-local-vm-warm` command does around it:
+ *
+ *   propose()    dry plan, no DB writes
+ *   approve()    creates the migration record, marks it warm, stores the NFS share, the number of delta
+ *                rounds and the optional cutover time
+ *   start()      queues phase 1 (pre-seed): the VM keeps running
+ *   cutoverNow() queues phase 2 (the downtime) right away
+ *   reschedule() moves (or clears) the scheduled cutover
+ *   abort() / cleanup() / status()
+ *
+ * Everything that runs long (pre-seed, cutover) is a queued Action, never part of the HTTP request.
+ * The scheduled cutover is a delayed Action: when it wakes up it re-reads the migration and only runs when
+ * its own cutover time is still the one stored on the record (see WarmCutover).
+ *
+ * The options live in VirtualMachineMigrations.options:
+ *   mode = 'warm', nfs_share, warm_plan = {rounds, cutover_at (ISO 8601 or null)}, warm = {...state...}
+ */
+class WarmMigrationPlanService
+{
+    /** Default number of delta rounds between the seed and the cutover. */
+    public const DEFAULT_ROUNDS = 2;
+
+    public const MAX_ROUNDS = 20;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // PLAN
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Proposes a plan without any database change.
+     *
+     * @param array $input vm_id, target_compute_member_id, optional target_storage_volume_id or preferred_storage_type
+     */
+    public static function propose(array $input): array
+    {
+        self::assertOperator();
+
+        $vm     = self::findVm($input['vm_id']);
+        $target = self::findComputeMember($input['target_compute_member_id']);
+
+        return EvacuationService::proposePlan($vm, $target, self::storageOptions($vm, $input));
+    }
+
+    /**
+     * Approves a plan: creates the migration record and marks it as warm.
+     *
+     * @param array       $plan       the plan returned by propose()
+     * @param string      $nfsShare   server:/path mounted on both hosts, used for the snapshot export and the deltas
+     * @param int         $rounds     delta rounds the pre-seed runs after the seed
+     * @param Carbon|null $cutoverAt  when the downtime phase should start by itself (null = the operator starts it)
+     */
+    public static function approve(array $plan, string $nfsShare, int $rounds = self::DEFAULT_ROUNDS, ?Carbon $cutoverAt = null): VirtualMachineMigrations
+    {
+        self::assertOperator();
+        self::assertNfsShare($nfsShare);
+
+        if ($rounds < 0 || $rounds > self::MAX_ROUNDS) {
+            throw new \InvalidArgumentException('rounds must be between 0 and ' . self::MAX_ROUNDS . '.');
+        }
+
+        if ($cutoverAt && $cutoverAt->isPast()) {
+            throw new \InvalidArgumentException('cutover_at must be in the future.');
+        }
+
+        if (empty($plan['vm']['id'])) {
+            throw new \InvalidArgumentException('The plan does not contain a virtual machine.');
+        }
+
+        //  One migration at a time per VM: a second record would race the first one over the same snapshots.
+        if (self::activeMigrationOf((int) $plan['vm']['id'])) {
+            throw new \InvalidArgumentException('This virtual machine already has an unfinished migration.');
+        }
+
+        $migration = EvacuationService::approvePlan($plan);
+
+        $options              = self::options($migration);
+        $options['mode']      = 'warm';
+        $options['nfs_share'] = $nfsShare;
+        $options['warm_plan'] = [
+            'rounds'     => $rounds,
+            'cutover_at' => $cutoverAt?->toIso8601String(),
+        ];
+
+        $migration->updateQuietly(['options' => json_encode($options)]);
+
+        return $migration->fresh();
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // TRIGGER
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /** Phase 1: queues the pre-seed. The VM keeps running. Returns the action id. */
+    public static function start(VirtualMachineMigrations $migration): string
+    {
+        self::assertOperator();
+        self::assertWarm($migration);
+
+        $phase = self::state($migration)['phase'] ?? 'none';
+
+        if ($phase !== 'none') {
+            throw new \InvalidArgumentException('This migration was already started (phase: ' . $phase . ').');
+        }
+
+        if (!empty(self::options($migration)['warm_running'])) {
+            throw new \InvalidArgumentException('A pre-seed is already running for this migration.');
+        }
+
+        self::setOption($migration, 'warm_running', 'pre-seed');
+
+        $action = new WarmPreSeed($migration);
+        dispatch($action);
+
+        return $action->getActionId();
+    }
+
+    /** Phase 2 right now (the downtime). Needs a finished pre-seed. Returns the action id. */
+    public static function cutoverNow(VirtualMachineMigrations $migration): string
+    {
+        self::assertOperator();
+        self::assertWarm($migration);
+        self::assertSeeded($migration);
+
+        //  A manual cutover replaces whatever was scheduled: the delayed action sees no cutover time and exits.
+        self::setPlanValue($migration, 'cutover_at', null);
+        self::setOption($migration, 'warm_running', 'cutover');
+
+        $action = new WarmCutover($migration, null, null);
+        dispatch($action);
+
+        return $action->getActionId();
+    }
+
+    /**
+     * Moves the scheduled cutover, or clears it with null. The migration may still be seeding: the cutover is
+     * then queued by the pre-seed once it is done.
+     */
+    public static function reschedule(VirtualMachineMigrations $migration, ?Carbon $cutoverAt): ?string
+    {
+        self::assertOperator();
+        self::assertWarm($migration);
+
+        $options = self::options($migration);
+
+        if (!empty($options['warm']['final_sync_done']) || ($options['warm_running'] ?? null) === 'cutover') {
+            throw new \InvalidArgumentException('The cutover already started, it cannot be rescheduled.');
+        }
+
+        if ($cutoverAt && $cutoverAt->isPast()) {
+            throw new \InvalidArgumentException('cutover_at must be in the future.');
+        }
+
+        self::setPlanValue($migration, 'cutover_at', $cutoverAt?->toIso8601String());
+
+        //  Seeded already: queue the delayed cutover now. Still seeding: WarmPreSeed queues it when it is done.
+        if ($cutoverAt && (self::state($migration)['phase'] ?? '') === 'seeded') {
+            $action = new WarmCutover($migration, null, null);
+            $action->delay($cutoverAt);
+            dispatch($action);
+
+            return $action->getActionId();
+        }
+
+        return null;
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // AFTER / ABORT / STATUS
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Discards a pre-seed before the cutover (refused once the database was synced).
+     *
+     * @param bool $force abort even when a step is flagged as running (the worker died and left the flag behind)
+     */
+    public static function abort(VirtualMachineMigrations $migration, bool $force = false): VirtualMachineMigrations
+    {
+        self::assertOperator();
+        self::assertWarm($migration);
+
+        if (!$force && !empty(self::options($migration)['warm_running'])) {
+            throw new \InvalidArgumentException('A step is running for this migration, wait until it finished before aborting (or pass force when its worker died).');
+        }
+
+        if ($force) {
+            self::setOption($migration, 'warm_running', null);
+        }
+
+        (new WarmLocalDiskMigrationService())->abort($migration);
+
+        //  A delayed cutover that is still in the queue sees this and exits.
+        self::setPlanValue($migration, 'cutover_at', null);
+
+        return $migration->fresh();
+    }
+
+    /** Removes the source snapshots once the VM is confirmed healthy on the target. */
+    public static function cleanup(VirtualMachineMigrations $migration): VirtualMachineMigrations
+    {
+        self::assertOperator();
+        self::assertWarm($migration);
+
+        (new WarmLocalDiskMigrationService())->cleanup($migration);
+
+        return $migration->fresh();
+    }
+
+    /** Progress, current step and warm state for the panel. */
+    public static function status(VirtualMachineMigrations $migration): array
+    {
+        self::assertOperator();
+
+        $options = self::options($migration);
+        $warm    = $options['warm'] ?? [];
+
+        $downtime = null;
+
+        if (!empty($warm['cutover_started_at']) && !empty($warm['cutover_finished_at'])) {
+            $downtime = Carbon::parse($warm['cutover_finished_at'])->diffInSeconds(Carbon::parse($warm['cutover_started_at']));
+        }
+
+        return [
+            'migration_id'   => $migration->uuid,
+            'mode'           => $options['mode'] ?? null,
+            'status'         => $migration->status,
+            'current_step'   => $migration->current_step,
+            'progress'       => $migration->progress,
+            'step_message'   => $migration->step_message,
+            'error_message'  => $migration->error_message,
+            'running'        => $options['warm_running'] ?? null,
+            'phase'          => $warm['phase'] ?? 'none',
+            'rounds_planned' => $options['warm_plan']['rounds'] ?? null,
+            'rounds_done'    => $warm['rounds'] ?? 0,
+            'last_sync_at'   => $warm['last_sync_at'] ?? null,
+            'last_sync_bytes' => $warm['last_sync_bytes'] ?? null,
+            'final_sync_done' => (bool) ($warm['final_sync_done'] ?? false),
+            'cutover_at'     => $options['warm_plan']['cutover_at'] ?? null,
+            'cutover_started_at'  => $warm['cutover_started_at'] ?? null,
+            'cutover_finished_at' => $warm['cutover_finished_at'] ?? null,
+            'downtime_seconds'    => $downtime,
+        ];
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // USED BY THE ACTIONS
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /** Warm options of a migration, fresh from the database. */
+    public static function planOf(VirtualMachineMigrations $migration): array
+    {
+        return self::options($migration->fresh())['warm_plan'] ?? [];
+    }
+
+    /** Marks the end of a queued step (success or failure), so the next one can be started. */
+    public static function clearRunning(VirtualMachineMigrations $migration): void
+    {
+        self::setOption($migration, 'warm_running', null);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // HELPERS
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /** Only operators move VMs between hosts (same roles that may discover hosts). */
+    private static function assertOperator(): void
+    {
+        if (!UserHelper::hasRole('datacenter-admin') && !UserHelper::hasRole('cloud-node-admin')) {
+            throw new NotAllowedException('You are not allowed to migrate virtual machines.');
+        }
+    }
+
+    private static function assertWarm(VirtualMachineMigrations $migration): void
+    {
+        if ((self::options($migration)['mode'] ?? null) !== 'warm') {
+            throw new \InvalidArgumentException('This migration is not a warm migration.');
+        }
+    }
+
+    private static function assertSeeded(VirtualMachineMigrations $migration): void
+    {
+        if ((self::state($migration)['phase'] ?? '') !== 'seeded') {
+            throw new \InvalidArgumentException('The pre-seed has not finished yet (phase: ' . (self::state($migration)['phase'] ?? 'none') . ').');
+        }
+
+        if (!empty(self::options($migration)['warm_running'])) {
+            throw new \InvalidArgumentException('A step is already running for this migration.');
+        }
+    }
+
+    private static function assertNfsShare(string $nfsShare): void
+    {
+        //  server:/path - it is put into a mount command on the hypervisors, so keep it to plain characters.
+        if (!preg_match('#^[A-Za-z0-9._-]+:/[A-Za-z0-9._/-]*$#', $nfsShare)) {
+            throw new \InvalidArgumentException('nfs_share must look like <server>:/<path>, got: ' . $nfsShare);
+        }
+    }
+
+    private static function findVm(string $uuid): VirtualMachines
+    {
+        return VirtualMachines::withoutGlobalScope(AuthorizationScope::class)
+            ->where('uuid', $uuid)
+            ->whereNull('deleted_at')
+            ->firstOrFail();
+    }
+
+    private static function findComputeMember(string $uuid): ComputeMembers
+    {
+        return ComputeMembers::withoutGlobalScope(AuthorizationScope::class)
+            ->where('uuid', $uuid)
+            ->whereNull('deleted_at')
+            ->firstOrFail();
+    }
+
+    /**
+     * Storage options for the plan. A specific SR wins over everything, then an explicit type; with neither,
+     * every local disk is mapped to a local SR of the same type on the target (no silent fallback to NFS).
+     */
+    private static function storageOptions(VirtualMachines $vm, array $input): array
+    {
+        if (!empty($input['target_storage_volume_id'])) {
+            return ['target_storage_volume_uuid' => $input['target_storage_volume_id']];
+        }
+
+        if (!empty($input['preferred_storage_type'])) {
+            return ['preferred_storage_type' => $input['preferred_storage_type']];
+        }
+
+        return self::localDiskStorageOptions($vm);
+    }
+
+    /**
+     * Builds disk_storage_type options so EvacuationService maps each local disk to a matching local SR on the
+     * target instead of falling back to NFS. NFS extra disks are left unforced so the plan's default matching applies.
+     */
+    public static function localDiskStorageOptions(VirtualMachines $vm): array
+    {
+        $disks = VirtualDiskImages::withoutGlobalScope(AuthorizationScope::class)
+            ->where('iaas_virtual_machine_id', $vm->id)
+            ->where('is_cdrom', false)
+            ->whereNull('deleted_at')
+            ->get();
+
+        $perDiskTypes = [];
+
+        foreach ($disks as $disk) {
+            if (!$disk->iaas_storage_volume_id) {
+                continue;
+            }
+
+            $sv = StorageVolumes::withoutGlobalScope(AuthorizationScope::class)
+                ->where('id', $disk->iaas_storage_volume_id)
+                ->first();
+
+            if ($sv && $sv->disk_physical_type !== 'nfs') {
+                $perDiskTypes[$disk->uuid] = $sv->disk_physical_type;
+            }
+        }
+
+        return empty($perDiskTypes) ? [] : ['disk_storage_type' => $perDiskTypes];
+    }
+
+    /** A migration of this VM that is neither finished nor failed. */
+    private static function activeMigrationOf(int $vmId): ?VirtualMachineMigrations
+    {
+        return VirtualMachineMigrations::withoutGlobalScope(AuthorizationScope::class)
+            ->where('iaas_virtual_machine_id', $vmId)
+            ->whereNotIn('status', ['completed', 'failed', 'cancelled'])
+            ->whereNull('deleted_at')
+            ->first();
+    }
+
+    private static function state(VirtualMachineMigrations $migration): array
+    {
+        return self::options($migration->fresh())['warm'] ?? [];
+    }
+
+    private static function options(VirtualMachineMigrations $migration): array
+    {
+        return is_array($migration->options)
+            ? $migration->options
+            : (json_decode($migration->options, true) ?? []);
+    }
+
+    private static function setOption(VirtualMachineMigrations $migration, string $key, mixed $value): void
+    {
+        $fresh   = $migration->fresh();
+        $options = self::options($fresh);
+
+        if ($value === null) {
+            unset($options[$key]);
+        } else {
+            $options[$key] = $value;
+        }
+
+        $migration->updateQuietly(['options' => json_encode($options)]);
+    }
+
+    private static function setPlanValue(VirtualMachineMigrations $migration, string $key, mixed $value): void
+    {
+        $fresh   = $migration->fresh();
+        $options = self::options($fresh);
+
+        $options['warm_plan'][$key] = $value;
+
+        $migration->updateQuietly(['options' => json_encode($options)]);
+
+        Log::info('[WarmMigrationPlanService] migration ' . $migration->uuid . ' warm_plan.' . $key . ' = ' . json_encode($value));
+    }
+}
