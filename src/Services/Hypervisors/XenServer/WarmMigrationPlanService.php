@@ -108,7 +108,12 @@ class WarmMigrationPlanService
             throw new \InvalidArgumentException('This virtual machine already has an unfinished migration.');
         }
 
-        $migration = EvacuationService::approvePlan($plan);
+        // The operator role was checked above (assertOperator). The roles only grant read on the migrations table on
+        // purpose, so the create policy would answer "You are not allowed to save this record" (422). Bypass the
+        // role check for this one create call only.
+        $migration = UserHelper::withRolesCheckBypassed(
+            fn () => EvacuationService::approvePlan($plan)
+        );
 
         $options              = self::options($migration);
         $options['mode']      = 'warm';
