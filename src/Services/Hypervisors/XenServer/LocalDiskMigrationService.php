@@ -1273,8 +1273,9 @@ class LocalDiskMigrationService implements MigrationInterface
 
             $options['rollback_snapshot'] = [
                 'snapshotted_at'  => now()->toIso8601String(),
-                // The VM's password is not copied into the snapshot: the migration options are readable through the API.
-                'virtual_machine' => \Illuminate\Support\Arr::except($vm->toArray(), ['password']),
+                // Only the columns a rollback needs: the VM row also holds the password, tokens and console data, and the
+                // migration options are stored in the database.
+                'virtual_machine' => $vm->only(['id', 'uuid', 'name', 'status', 'hypervisor_uuid', 'iaas_compute_member_id', 'iaas_cloud_node_id', 'iaas_compute_pool_id', 'features', 'is_locked']),
                 'virtual_disks'   => $disksSnapshot,
                 'network_cards'   => $nicsSnapshot,
             ];

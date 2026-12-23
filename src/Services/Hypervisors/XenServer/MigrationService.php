@@ -802,7 +802,9 @@ class MigrationService implements MigrationInterface
 
         // ── Dry-run: persist the command list and return without executing ─────
         if ($isDryRun) {
-            $options['dry_run_commands'] = $commands;
+            //  The commands carry `echo '<storage member sudo password>' | sudo -S ...`: the password is masked before
+            //  the list is stored in the options (and returned by the copy-vhd dry-run call).
+            $options['dry_run_commands'] = self::maskSudoPasswords($commands);
 
             $migration->updateQuietly([
                 'options'      => json_encode($options),
@@ -1451,8 +1453,9 @@ class MigrationService implements MigrationInterface
 
             $options['rollback_snapshot'] = [
                 'snapshotted_at'   => now()->toIso8601String(),
-                // The VM's password is not copied into the snapshot: the migration options are readable through the API.
-                'virtual_machine'  => \Illuminate\Support\Arr::except($vm->toArray(), ['password']),
+                // Only the columns a rollback needs: the VM row also holds the password, tokens and console data, and the
+                // migration options are stored in the database.
+                'virtual_machine'  => $vm->only(['id', 'uuid', 'name', 'status', 'hypervisor_uuid', 'iaas_compute_member_id', 'iaas_cloud_node_id', 'iaas_compute_pool_id', 'features', 'is_locked']),
                 'virtual_disks'    => $disksSnapshot,
                 'network_cards'    => $nicsSnapshot,
             ];
@@ -1955,6 +1958,21 @@ class MigrationService implements MigrationInterface
      * non-interactively over stdin (no TTY required).
      * The password is read from StorageMembers.ssh_password at call time.
      */
+    /**
+     * Masks the password in `echo '<password>' | sudo -S` of the given command list (see sudo()).
+     * The password is quoted with escapeshellarg(), so it is a single-quoted string that may contain '\'' escapes.
+     */
+    private static function maskSudoPasswords(array $commands): array
+    {
+        return array_map(function ($entry) {
+            if (is_array($entry) && isset($entry['command'])) {
+                $entry['command'] = preg_replace("/echo '(?:[^']|'\\\\'')*' \\| sudo -S/", "echo '***' | sudo -S", $entry['command']);
+            }
+
+            return $entry;
+        }, $commands);
+    }
+
     /**
      * Parses the output of `xe vm-disk-list` into an array of disks,
      * each with 'vbd' and 'vdi' sub-arrays of key=>value pairs.

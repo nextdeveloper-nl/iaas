@@ -95,6 +95,14 @@ class VirtualMachineMigrations extends Model
      *
      @var array
      */
+    /**
+     * The options hold execution state and can contain secrets (rollback snapshot, collected source metadata,
+     * dry-run commands). They never leave the API through toArray()/toJson(); the transformer returns a safe subset.
+     *
+     * @var array
+     */
+    protected $hidden = ['options'];
+
     protected $casts = [
     'id' => 'integer',
     'iaas_virtual_machine_id' => 'integer',
