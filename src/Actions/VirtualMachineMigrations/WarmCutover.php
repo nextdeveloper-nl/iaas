@@ -5,6 +5,7 @@ namespace NextDeveloper\IAAS\Actions\VirtualMachineMigrations;
 use Illuminate\Support\Facades\Log;
 use NextDeveloper\Commons\Actions\AbstractAction;
 use NextDeveloper\IAAS\Database\Models\VirtualMachineMigrations;
+use NextDeveloper\IAAS\Services\Hypervisors\XenServer\LocalDiskMigrationService;
 use NextDeveloper\IAAS\Services\Hypervisors\XenServer\WarmLocalDiskMigrationService;
 use NextDeveloper\IAAS\Services\Hypervisors\XenServer\WarmMigrationPlanService;
 
@@ -60,6 +61,18 @@ class WarmCutover extends AbstractAction
     }
 
     public function handle()
+    {
+        //  Every migration log line of this job carries the migration uuid (see LocalDiskMigrationService::tagLogs).
+        LocalDiskMigrationService::tagLogs($this->model->uuid);
+
+        try {
+            $this->process();
+        } finally {
+            LocalDiskMigrationService::tagLogs(null);
+        }
+    }
+
+    private function process()
     {
         $migration = $this->model->fresh();
         $options   = is_array($migration->options) ? $migration->options : (json_decode($migration->options, true) ?? []);

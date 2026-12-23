@@ -247,7 +247,7 @@ class WarmLocalDiskMigrationService
         $this->updateStep($migration, 'warm-seeded', 85,
             'Seeded: target VM ' . $targetVmUuid . ' (halted), ' . count($disks) . ' disk(s). Source VM still running.');
 
-        Log::info('[WarmLocalDiskMigrationService] ' . __FUNCTION__ . ' | seeded target VM ' . $targetVmUuid);
+        Log::info('[WarmLocalDiskMigrationService]' . LocalDiskMigrationService::logTag() . ' ' . __FUNCTION__ . ' | seeded target VM ' . $targetVmUuid);
     }
 
     /**
@@ -452,7 +452,7 @@ class WarmLocalDiskMigrationService
 
         if (!empty($options['warm']['cutover_started_at'])) {
             $seconds = now()->diffInSeconds(\Carbon\Carbon::parse($options['warm']['cutover_started_at']));
-            Log::info('[WarmLocalDiskMigrationService] ' . __FUNCTION__ . ' | downtime window: ' . $seconds . 's');
+            Log::info('[WarmLocalDiskMigrationService]' . LocalDiskMigrationService::logTag() . ' ' . __FUNCTION__ . ' | downtime window: ' . $seconds . 's');
         }
     }
 
@@ -610,6 +610,8 @@ class WarmLocalDiskMigrationService
     /** @return array{0:ComputeMembers,1:ComputeMembers,2:VirtualMachines,3:StorageVolumes} */
     private function resolve(VirtualMachineMigrations $migration): array
     {
+        LocalDiskMigrationService::tagLogs($migration->uuid);
+
         $source = ComputeMembers::withoutGlobalScope(AuthorizationScope::class)
             ->where('id', $migration->source_iaas_compute_member_id)->firstOrFail();
 
@@ -627,6 +629,8 @@ class WarmLocalDiskMigrationService
 
     private function options(VirtualMachineMigrations $migration): array
     {
+        LocalDiskMigrationService::tagLogs($migration->uuid);
+
         return is_array($migration->options)
             ? $migration->options
             : (json_decode($migration->options, true) ?? []);
@@ -666,7 +670,7 @@ class WarmLocalDiskMigrationService
             throw new \Exception('vm-snapshot did not return a valid UUID on ' . $host->name . '. ' . $this->cmdOutput($result));
         }
 
-        Log::info('[WarmLocalDiskMigrationService] snapshot ' . $uuid . ' of VM ' . $vmUuid . ' on ' . $host->name);
+        Log::info('[WarmLocalDiskMigrationService]' . LocalDiskMigrationService::logTag() . ' snapshot ' . $uuid . ' of VM ' . $vmUuid . ' on ' . $host->name);
 
         return $uuid;
     }
@@ -681,7 +685,7 @@ class WarmLocalDiskMigrationService
         );
 
         if (!empty($result['error'])) {
-            Log::warning('[WarmLocalDiskMigrationService] could not remove snapshot ' . $snapUuid . ' on '
+            Log::warning('[WarmLocalDiskMigrationService]' . LocalDiskMigrationService::logTag() . ' could not remove snapshot ' . $snapUuid . ' on '
                 . $host->name . ': ' . trim($result['error']));
         }
     }
@@ -728,7 +732,7 @@ class WarmLocalDiskMigrationService
         );
 
         if (!empty($result['error'])) {
-            Log::warning('[WarmLocalDiskMigrationService] could not rename VM ' . $vmUuid . ' to ' . $name . ': ' . trim($result['error']));
+            Log::warning('[WarmLocalDiskMigrationService]' . LocalDiskMigrationService::logTag() . ' could not rename VM ' . $vmUuid . ' to ' . $name . ': ' . trim($result['error']));
         }
     }
 
@@ -751,8 +755,10 @@ class WarmLocalDiskMigrationService
 
     private function updateStep(VirtualMachineMigrations $migration, string $step, int $progress, string $message): void
     {
+        LocalDiskMigrationService::tagLogs($migration->uuid);
+
         $migration->updateQuietly(['current_step' => $step, 'progress' => $progress, 'step_message' => $message]);
 
-        Log::info('[WarmLocalDiskMigrationService] [' . $step . '] ' . $message);
+        Log::info('[WarmLocalDiskMigrationService]' . LocalDiskMigrationService::logTag() . ' [' . $step . '] ' . $message);
     }
 }

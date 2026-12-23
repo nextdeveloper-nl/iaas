@@ -91,7 +91,7 @@ class LocalDiskMigrationService implements MigrationInterface
             throw new \Exception('Cannot connect to source host "' . $source->name . '" via SSH: ' . $e->getMessage());
         }
 
-        Log::info(__METHOD__ . ' | SSH OK: ' . $source->name);
+        Log::info(__METHOD__ . self::logTag() . ' | SSH OK: ' . $source->name);
 
         // ── CHECK 2: SSH connectivity to target ───────────────────────────────
         $this->updateStep($migration, 'pre-flight-checks', 4, 'Checking SSH connectivity to target host: ' . $target->name);
@@ -106,7 +106,7 @@ class LocalDiskMigrationService implements MigrationInterface
             throw new \Exception('Cannot connect to target host "' . $target->name . '" via SSH: ' . $e->getMessage());
         }
 
-        Log::info(__METHOD__ . ' | SSH OK: ' . $target->name);
+        Log::info(__METHOD__ . self::logTag() . ' | SSH OK: ' . $target->name);
 
         // ── CHECK 3: Source VM exists on hypervisor and has a known power state ─
         $this->updateStep($migration, 'pre-flight-checks', 6, 'Verifying source VM exists on hypervisor');
@@ -131,7 +131,7 @@ class LocalDiskMigrationService implements MigrationInterface
             );
         }
 
-        Log::info(__METHOD__ . ' | VM "' . $vm->name . '" power-state: ' . $powerState);
+        Log::info(__METHOD__ . self::logTag() . ' | VM "' . $vm->name . '" power-state: ' . $powerState);
 
         // ── CHECK 4: Target SR exists and has enough free space ───────────────
         $this->updateStep($migration, 'pre-flight-checks', 8, 'Verifying target SR and free space');
@@ -166,7 +166,7 @@ class LocalDiskMigrationService implements MigrationInterface
             );
         }
 
-        Log::info(__METHOD__ . ' | Target SR free: ' . $this->formatBytes($srFreeBytes)
+        Log::info(__METHOD__ . self::logTag() . ' | Target SR free: ' . $this->formatBytes($srFreeBytes)
             . ', required: ' . $this->formatBytes($totalDiskSize));
 
         // ── CHECK 5: Source local SR is attached and mount path is accessible ───
@@ -187,9 +187,9 @@ class LocalDiskMigrationService implements MigrationInterface
                 );
             }
 
-            Log::info(__METHOD__ . ' | Source SR path OK: ' . $sourceSrPath);
+            Log::info(__METHOD__ . self::logTag() . ' | Source SR path OK: ' . $sourceSrPath);
         } else {
-            Log::info(__METHOD__ . ' | Source SR is not local — skipping the local SR path check');
+            Log::info(__METHOD__ . self::logTag() . ' | Source SR is not local — skipping the local SR path check');
         }
 
         // ── CHECK 6: Target local SR is attached and mount path is accessible ───
@@ -208,9 +208,9 @@ class LocalDiskMigrationService implements MigrationInterface
                 );
             }
 
-            Log::info(__METHOD__ . ' | Target SR path OK: ' . $targetSrPath);
+            Log::info(__METHOD__ . self::logTag() . ' | Target SR path OK: ' . $targetSrPath);
         } else {
-            Log::info(__METHOD__ . ' | Target SR is not local — skipping the local SR path check');
+            Log::info(__METHOD__ . self::logTag() . ' | Target SR is not local — skipping the local SR path check');
         }
 
         // Persist the resolved target SR mount path so copyVhdFiles doesn't have to re-derive it.
@@ -259,7 +259,7 @@ class LocalDiskMigrationService implements MigrationInterface
 
         $this->updateStep($migration, 'pre-flight-checks', 12, 'Pre-flight checks passed');
 
-        Log::info(__METHOD__ . ' | All pre-flight checks passed for migration: ' . $migration->uuid);
+        Log::info(__METHOD__ . self::logTag() . ' | All pre-flight checks passed for migration: ' . $migration->uuid);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -328,7 +328,7 @@ class LocalDiskMigrationService implements MigrationInterface
 
             if ($vgExists === 'ok') {
                 $vhdPath = '/dev/' . $vgName . '/VHD-' . $vdiUuid;
-                Log::info(__METHOD__ . ' | LVM VHD path: ' . $vhdPath);
+                Log::info(__METHOD__ . self::logTag() . ' | LVM VHD path: ' . $vhdPath);
             } else {
                 $findResult = self::performCommand(
                     'find /var/run/sr-mount/ -name ' . escapeshellarg($vdiUuid . '.vhd') . ' -type f 2>/dev/null | head -1',
@@ -338,10 +338,10 @@ class LocalDiskMigrationService implements MigrationInterface
 
                 if ($vhdPath === '') {
                     $vhdPath = '/var/run/sr-mount/' . $srUuid . '/' . $vdiUuid . '.vhd';
-                    Log::warning(__METHOD__ . ' | Could not locate VHD for VDI ' . $vdiUuid
+                    Log::warning(__METHOD__ . self::logTag() . ' | Could not locate VHD for VDI ' . $vdiUuid
                         . ' via find — using constructed path: ' . $vhdPath);
                 } else {
-                    Log::info(__METHOD__ . ' | EXT VHD path: ' . $vhdPath);
+                    Log::info(__METHOD__ . self::logTag() . ' | EXT VHD path: ' . $vhdPath);
                 }
             }
 
@@ -363,15 +363,15 @@ class LocalDiskMigrationService implements MigrationInterface
 
         $disks = array_values(array_filter($disks, function ($disk) {
             if (strtolower($disk['vbd_type']) === 'cd') {
-                Log::info(__METHOD__ . ' | Skipping CDROM (vbd_type=CD): ' . $disk['vdi_uuid']);
+                Log::info(__METHOD__ . self::logTag() . ' | Skipping CDROM (vbd_type=CD): ' . $disk['vdi_uuid']);
                 return false;
             }
             if (str_ends_with(strtolower($disk['vdi_name']), '.iso')) {
-                Log::info(__METHOD__ . ' | Skipping ISO VDI (name ends in .iso): ' . $disk['vdi_uuid']);
+                Log::info(__METHOD__ . self::logTag() . ' | Skipping ISO VDI (name ends in .iso): ' . $disk['vdi_uuid']);
                 return false;
             }
             if (stripos($disk['sr_name_label'], 'ISO') !== false) {
-                Log::info(__METHOD__ . ' | Skipping ISO SR VDI (sr-name-label contains ISO): ' . $disk['vdi_uuid']);
+                Log::info(__METHOD__ . self::logTag() . ' | Skipping ISO SR VDI (sr-name-label contains ISO): ' . $disk['vdi_uuid']);
                 return false;
             }
             return true;
@@ -462,7 +462,7 @@ class LocalDiskMigrationService implements MigrationInterface
 
         $this->updateStep($migration, 'collecting-metadata', 20, 'Source metadata collected and saved');
 
-        Log::info(__METHOD__ . ' | Metadata collected: '
+        Log::info(__METHOD__ . self::logTag() . ' | Metadata collected: '
             . count($disks) . ' disk(s), ' . count($nics) . ' NIC(s)');
 
         return $metadata;
@@ -495,7 +495,7 @@ class LocalDiskMigrationService implements MigrationInterface
         if (!empty($snapshots)) {
             $snapshotUuids = array_map('trim', array_column($snapshots, 'uuid'));
 
-            Log::warning(__METHOD__ . ' | VM "' . $vm->name . '" has ' . count($snapshotUuids) . ' snapshot(s): '
+            Log::warning(__METHOD__ . self::logTag() . ' | VM "' . $vm->name . '" has ' . count($snapshotUuids) . ' snapshot(s): '
                 . implode(', ', $snapshotUuids));
 
             if (empty($options['force_delete_snapshots'])) {
@@ -524,7 +524,7 @@ class LocalDiskMigrationService implements MigrationInterface
                     throw new \Exception('Failed to delete snapshot ' . $snapshotUuid . ': ' . $result['error']);
                 }
 
-                Log::info(__METHOD__ . ' | Deleted snapshot: ' . $snapshotUuid);
+                Log::info(__METHOD__ . self::logTag() . ' | Deleted snapshot: ' . $snapshotUuid);
             }
 
             unset($options['pending_snapshot_uuids']);
@@ -601,7 +601,7 @@ class LocalDiskMigrationService implements MigrationInterface
 
                 if ($foundPath !== '') {
                     if ($foundPath !== $vhdPath) {
-                        Log::info(__METHOD__ . ' | Resolved actual VHD path: ' . $foundPath
+                        Log::info(__METHOD__ . self::logTag() . ' | Resolved actual VHD path: ' . $foundPath
                             . ' (DB path was: ' . $vhdPath . ')');
                     }
                     $vhdPath = $foundPath;
@@ -633,7 +633,7 @@ class LocalDiskMigrationService implements MigrationInterface
                     || str_contains($output, 'no parent');
 
                 if ($isFlat) {
-                    Log::info(__METHOD__ . ' | VHD is flat: ' . $vhdPath);
+                    Log::info(__METHOD__ . self::logTag() . ' | VHD is flat: ' . $vhdPath);
                     $coalesced = true;
                     break;
                 }
@@ -643,7 +643,7 @@ class LocalDiskMigrationService implements MigrationInterface
                     break;
                 }
 
-                Log::info(__METHOD__ . ' | VHD still has parent chain, waiting... attempt ' . ($attempt + 1));
+                Log::info(__METHOD__ . self::logTag() . ' | VHD still has parent chain, waiting... attempt ' . ($attempt + 1));
                 sleep(10);
 
                 self::performCommand('xe sr-scan uuid=' . $srUuid, $source);
@@ -656,7 +656,7 @@ class LocalDiskMigrationService implements MigrationInterface
                 $warning = 'VHD "' . $vhdPath . '" still has a parent chain after ' . ($maxAttempts * 10)
                     . ' seconds (coalesce not finished); continuing, XVA export reads through the chain.';
 
-                Log::warning(__METHOD__ . ' | ' . $warning);
+                Log::warning(__METHOD__ . self::logTag() . ' | ' . $warning);
                 $this->updateStep($migration, 'validating-vhd', 30, $warning);
 
                 $options['coalesce_warnings'][] = $warning;
@@ -672,7 +672,7 @@ class LocalDiskMigrationService implements MigrationInterface
         $this->updateStep($migration, 'validating-vhd', 35,
             'VHD validation complete — ' . count($coalescedDisks) . ' VHD(s) ready for copy');
 
-        Log::info(__METHOD__ . ' | All VHDs coalesced and verified for migration: ' . $migration->uuid);
+        Log::info(__METHOD__ . self::logTag() . ' | All VHDs coalesced and verified for migration: ' . $migration->uuid);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -696,7 +696,7 @@ class LocalDiskMigrationService implements MigrationInterface
 
         if ($powerState === 'halted') {
             $this->updateStep($migration, 'shutting-down', 45, 'VM is already halted — skipping shutdown');
-            Log::info(__METHOD__ . ' | VM "' . $vm->name . '" is already halted.');
+            Log::info(__METHOD__ . self::logTag() . ' | VM "' . $vm->name . '" is already halted.');
             return;
         }
 
@@ -713,7 +713,7 @@ class LocalDiskMigrationService implements MigrationInterface
             $result     = self::performCommand('xe vm-param-get uuid=' . $vm->hypervisor_uuid . ' param-name=power-state', $source);
             $powerState = trim($result['output'] ?? '');
 
-            Log::info(__METHOD__ . ' | Poll ' . ($attempt + 1) . '/' . $maxAttempts . ' — power-state: ' . $powerState);
+            Log::info(__METHOD__ . self::logTag() . ' | Poll ' . ($attempt + 1) . '/' . $maxAttempts . ' — power-state: ' . $powerState);
 
             if ($powerState === 'halted') {
                 $halted = true;
@@ -729,7 +729,7 @@ class LocalDiskMigrationService implements MigrationInterface
             $this->updateStep($migration, 'shutting-down', 43,
                 'Graceful shutdown timed out after 2 minutes — attempting forced shutdown');
 
-            Log::warning(__METHOD__ . ' | Graceful shutdown timed out for VM "' . $vm->name . '". Forcing shutdown.');
+            Log::warning(__METHOD__ . self::logTag() . ' | Graceful shutdown timed out for VM "' . $vm->name . '". Forcing shutdown.');
 
             self::performCommand('xe vm-shutdown uuid=' . $vm->hypervisor_uuid . ' force=true', $source);
 
@@ -752,14 +752,14 @@ class LocalDiskMigrationService implements MigrationInterface
                 );
             }
 
-            Log::info(__METHOD__ . ' | VM "' . $vm->name . '" halted via forced shutdown.');
+            Log::info(__METHOD__ . self::logTag() . ' | VM "' . $vm->name . '" halted via forced shutdown.');
         }
 
         $vm->updateQuietly(['status' => 'halted']);
 
         $this->updateStep($migration, 'shutting-down', 45, 'VM halted successfully');
 
-        Log::info(__METHOD__ . ' | VM "' . $vm->name . '" is halted. Proceeding with migration.');
+        Log::info(__METHOD__ . self::logTag() . ' | VM "' . $vm->name . '" is halted. Proceeding with migration.');
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -863,7 +863,7 @@ class LocalDiskMigrationService implements MigrationInterface
                 'step_message' => 'Dry-run complete — commands listed in options.dry_run_commands',
             ]);
 
-            Log::info(__METHOD__ . ' | Dry-run: mount/export/import commands listed, nothing executed.');
+            Log::info(__METHOD__ . self::logTag() . ' | Dry-run: mount/export/import commands listed, nothing executed.');
 
             return;
         }
@@ -881,7 +881,7 @@ class LocalDiskMigrationService implements MigrationInterface
 
                 $this->updateStep($migration, 'copying-vhd', 48, 'Exporting VM to ' . $nfsShare);
 
-                Log::info(__METHOD__ . ' | Exporting VM to ' . $exportFile . ' on ' . $source->name);
+                Log::info(__METHOD__ . self::logTag() . ' | Exporting VM to ' . $exportFile . ' on ' . $source->name);
 
                 $result = self::performCommand($exportCmd, $source);
 
@@ -902,7 +902,7 @@ class LocalDiskMigrationService implements MigrationInterface
 
                 $this->updateStep($migration, 'copying-vhd', 58, 'VM exported to the NFS share');
             } else {
-                Log::info(__METHOD__ . ' | Export already done, skipping.');
+                Log::info(__METHOD__ . self::logTag() . ' | Export already done, skipping.');
             }
 
             // ── Import ───────────────────────────────────────────────────────
@@ -916,7 +916,7 @@ class LocalDiskMigrationService implements MigrationInterface
 
             $this->updateStep($migration, 'copying-vhd', 62, 'Importing VM on ' . $target->name);
 
-            Log::info(__METHOD__ . ' | Importing on ' . $target->name . ' (SR ' . $targetStorageVolume->hypervisor_uuid . ')');
+            Log::info(__METHOD__ . self::logTag() . ' | Importing on ' . $target->name . ' (SR ' . $targetStorageVolume->hypervisor_uuid . ')');
 
             $result = self::performCommand($importCmd, $target);
 
@@ -931,7 +931,7 @@ class LocalDiskMigrationService implements MigrationInterface
                 );
             }
 
-            Log::info(__METHOD__ . ' | Import complete — new VM UUID on target: ' . $newVmUuid);
+            Log::info(__METHOD__ . self::logTag() . ' | Import complete — new VM UUID on target: ' . $newVmUuid);
 
             $options['target_vm_uuid'] = $newVmUuid;
             $migration->updateQuietly(['options' => json_encode($options)]);
@@ -947,7 +947,7 @@ class LocalDiskMigrationService implements MigrationInterface
             }
         }
 
-        Log::info(__METHOD__ . ' | VM export/import complete for migration: ' . $migration->uuid);
+        Log::info(__METHOD__ . self::logTag() . ' | VM export/import complete for migration: ' . $migration->uuid);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1001,7 +1001,7 @@ class LocalDiskMigrationService implements MigrationInterface
             $targetByDevice[$userDevice] = $vdiUuid;
         }
 
-        Log::info(__METHOD__ . ' | Found ' . count($targetByDevice) . ' VBD(s) on imported VM: ' . $targetVmUuid);
+        Log::info(__METHOD__ . self::logTag() . ' | Found ' . count($targetByDevice) . ' VBD(s) on imported VM: ' . $targetVmUuid);
 
         $vdiUuidMap = [];
         $unmatched  = [];
@@ -1012,11 +1012,11 @@ class LocalDiskMigrationService implements MigrationInterface
 
             if ($userDevice !== '' && isset($targetByDevice[$userDevice])) {
                 $vdiUuidMap[$sourceVdiUuid] = $targetByDevice[$userDevice];
-                Log::info(__METHOD__ . ' | Matched disk (device ' . $userDevice . '): '
+                Log::info(__METHOD__ . self::logTag() . ' | Matched disk (device ' . $userDevice . '): '
                     . $sourceVdiUuid . ' → ' . $targetByDevice[$userDevice]);
             } else {
                 $unmatched[] = $sourceVdiUuid;
-                Log::warning(__METHOD__ . ' | No imported VBD found for source VDI ' . $sourceVdiUuid
+                Log::warning(__METHOD__ . self::logTag() . ' | No imported VBD found for source VDI ' . $sourceVdiUuid
                     . ' (expected device ' . $userDevice . ')');
             }
         }
@@ -1035,7 +1035,7 @@ class LocalDiskMigrationService implements MigrationInterface
         $this->updateStep($migration, 'rescanning-sr', 80,
             'Matched ' . count($vdiUuidMap) . ' imported disk(s) to source metadata');
 
-        Log::info(__METHOD__ . ' | VDI map: ' . json_encode($vdiUuidMap));
+        Log::info(__METHOD__ . self::logTag() . ' | VDI map: ' . json_encode($vdiUuidMap));
 
         return $vdiUuidMap;
     }
@@ -1117,19 +1117,19 @@ class LocalDiskMigrationService implements MigrationInterface
         if ($isDryRun) {
             $options['dry_run_commands_recreate'] = $commands;
             $migration->updateQuietly(['options' => json_encode($options)]);
-            Log::info(__METHOD__ . ' | Dry-run: ' . count($commands) . ' VIF reconciliation command(s) listed.');
+            Log::info(__METHOD__ . self::logTag() . ' | Dry-run: ' . count($commands) . ' VIF reconciliation command(s) listed.');
             return $targetVmUuid;
         }
 
         foreach ($existingVifs as $vif) {
             self::performCommand('xe vif-destroy uuid=' . trim($vif['uuid']), $target);
-            Log::info(__METHOD__ . ' | Destroyed imported VIF: ' . trim($vif['uuid']));
+            Log::info(__METHOD__ . self::logTag() . ' | Destroyed imported VIF: ' . trim($vif['uuid']));
         }
 
         foreach ($metadata['nics'] as $nic) {
             $targetNetworkUuid = $this->resolveTargetNetworkUuid($nic, $source, $target);
 
-            Log::info(__METHOD__ . ' | Creating VIF device=' . $nic['device'] . ' with network-uuid=' . $targetNetworkUuid);
+            Log::info(__METHOD__ . self::logTag() . ' | Creating VIF device=' . $nic['device'] . ' with network-uuid=' . $targetNetworkUuid);
 
             $result = self::performCommand(
                 'xe vif-create vm-uuid=' . $targetVmUuid
@@ -1144,14 +1144,14 @@ class LocalDiskMigrationService implements MigrationInterface
                 throw new \Exception('Failed to create VIF device=' . $nic['device'] . ': ' . $result['error']);
             }
 
-            Log::info(__METHOD__ . ' | VIF created: device=' . $nic['device'] . ' mac=' . $nic['mac']);
+            Log::info(__METHOD__ . self::logTag() . ' | VIF created: device=' . $nic['device'] . ' mac=' . $nic['mac']);
         }
 
         $migration->updateQuietly(['options' => json_encode($options)]);
 
         $this->updateStep($migration, 'recreating-vm', 90, 'Network interfaces reconciled on target: ' . $targetVmUuid);
 
-        Log::info(__METHOD__ . ' | VIF reconciliation complete for target VM: ' . $targetVmUuid);
+        Log::info(__METHOD__ . self::logTag() . ' | VIF reconciliation complete for target VM: ' . $targetVmUuid);
 
         return $targetVmUuid;
     }
@@ -1218,9 +1218,9 @@ class LocalDiskMigrationService implements MigrationInterface
         $summary = ['is_valid' => $isValid, 'checks' => $checks];
 
         if (!$isValid) {
-            Log::warning(__METHOD__ . ' | Validation FAILED: ' . json_encode($checks));
+            Log::warning(__METHOD__ . self::logTag() . ' | Validation FAILED: ' . json_encode($checks));
         } else {
-            Log::info(__METHOD__ . ' | Validation passed for VM: ' . $targetVmUuid);
+            Log::info(__METHOD__ . self::logTag() . ' | Validation passed for VM: ' . $targetVmUuid);
         }
 
         $this->updateStep($migration, 'validating', 92,
@@ -1282,7 +1282,7 @@ class LocalDiskMigrationService implements MigrationInterface
 
             $migration->updateQuietly(['options' => json_encode($options)]);
 
-            Log::info(__METHOD__ . ' | Rollback snapshot saved for migration: ' . $migration->uuid);
+            Log::info(__METHOD__ . self::logTag() . ' | Rollback snapshot saved for migration: ' . $migration->uuid);
         }
 
         // ── Clone VirtualMachines record ──────────────────────────────────────
@@ -1366,7 +1366,7 @@ class LocalDiskMigrationService implements MigrationInterface
             }
         }
 
-        Log::info(__METHOD__ . ' | Cloned VirtualMachine: new_id=' . $newVm->id . ', hypervisor_uuid=' . $targetVmUuid);
+        Log::info(__METHOD__ . self::logTag() . ' | Cloned VirtualMachine: new_id=' . $newVm->id . ', hypervisor_uuid=' . $targetVmUuid);
 
         // ── Flag original VM as migrated ──────────────────────────────────────
         // status = 'migrated' tells the background scanner (and operators) that
@@ -1406,7 +1406,7 @@ class LocalDiskMigrationService implements MigrationInterface
                 ->first();
 
             if (!$disk) {
-                Log::warning(__METHOD__ . ' | VirtualDiskImage not found for id=' . $diskId);
+                Log::warning(__METHOD__ . self::logTag() . ' | VirtualDiskImage not found for id=' . $diskId);
                 continue;
             }
 
@@ -1433,7 +1433,7 @@ class LocalDiskMigrationService implements MigrationInterface
                     'iaas_storage_pool_id'   => $resumeVolume?->iaas_storage_pool_id ?? $existingDisk->iaas_storage_pool_id,
                 ]);
 
-                Log::info(__METHOD__ . ' | VirtualDiskImage id=' . $diskId . ' already cloned (new disk id='
+                Log::info(__METHOD__ . self::logTag() . ' | VirtualDiskImage id=' . $diskId . ' already cloned (new disk id='
                     . $existingDisk->id . '), updated its VDI/volume and skipping.');
                 continue;
             }
@@ -1461,7 +1461,7 @@ class LocalDiskMigrationService implements MigrationInterface
                 ]
             ));
 
-            Log::info(__METHOD__ . ' | Cloned VirtualDiskImage id=' . $diskId
+            Log::info(__METHOD__ . self::logTag() . ' | Cloned VirtualDiskImage id=' . $diskId
                 . ' → new vm_id=' . $newVm->id
                 . ', storage_volume_id=' . $targetStorageVolume['id']
                 . ', hypervisor_uuid=' . ($newVdiUuid ?? $disk->hypervisor_uuid));
@@ -1503,7 +1503,7 @@ class LocalDiskMigrationService implements MigrationInterface
                 ->first();
 
             if (!$nic) {
-                Log::warning(__METHOD__ . ' | VirtualNetworkCard not found for id=' . $nicId);
+                Log::warning(__METHOD__ . self::logTag() . ' | VirtualNetworkCard not found for id=' . $nicId);
                 continue;
             }
 
@@ -1531,7 +1531,7 @@ class LocalDiskMigrationService implements MigrationInterface
                 ]
             ));
 
-            Log::info(__METHOD__ . ' | Cloned VirtualNetworkCard id=' . $nicId
+            Log::info(__METHOD__ . self::logTag() . ' | Cloned VirtualNetworkCard id=' . $nicId
                 . ' → new vm_id=' . $newVm->id
                 . ', network_id=' . $networkId
                 . ', mac=' . trim($vifParams['MAC'] ?? $vifParams['mac'] ?? $nic->mac_addr));
@@ -1547,7 +1547,7 @@ class LocalDiskMigrationService implements MigrationInterface
                     'iaas_virtual_network_card_id' => $newNic->id,
                 ]);
 
-                Log::info(__METHOD__ . ' | Reassigned IpAddress id=' . $ipAddress->id
+                Log::info(__METHOD__ . self::logTag() . ' | Reassigned IpAddress id=' . $ipAddress->id
                     . ' (' . $ipAddress->ip_addr . ')'
                     . ' from NIC id=' . $nic->id . ' to new NIC id=' . $newNic->id);
             }
@@ -1564,7 +1564,7 @@ class LocalDiskMigrationService implements MigrationInterface
                 VirtualNetworkCardsXenService::setIpv4Allowed($freshNic);
                 VirtualNetworkCardsXenService::setLockingState($freshNic, VirtualNetworkCardsXenService::LOCKED);
 
-                Log::info(__METHOD__ . ' | Applied ipv4-allowed + locking-mode=locked on new NIC id=' . $newNic->id);
+                Log::info(__METHOD__ . self::logTag() . ' | Applied ipv4-allowed + locking-mode=locked on new NIC id=' . $newNic->id);
             }
 
             // ── Trigger DHCP config update for this network ───────────────────
@@ -1579,7 +1579,7 @@ class LocalDiskMigrationService implements MigrationInterface
                 if ($dhcpServer) {
                     dispatch(new \NextDeveloper\IAAS\Actions\DhcpServers\UpdateConfiguration($dhcpServer));
 
-                    Log::info(__METHOD__ . ' | Dispatched DHCP UpdateConfiguration for network_id='
+                    Log::info(__METHOD__ . self::logTag() . ' | Dispatched DHCP UpdateConfiguration for network_id='
                         . $networkId . ', dhcp_server_id=' . $dhcpServer->id);
                 }
             }
@@ -1591,7 +1591,7 @@ class LocalDiskMigrationService implements MigrationInterface
 
         $this->updateStep($migration, 'syncing-database', 97, 'Cloned VM, disk, and NIC records to target');
 
-        Log::info(__METHOD__ . ' | Database sync complete — cloned VM id=' . $newVm->id
+        Log::info(__METHOD__ . self::logTag() . ' | Database sync complete — cloned VM id=' . $newVm->id
             . ' for migration: ' . $migration->uuid);
     }
 
@@ -1650,7 +1650,7 @@ class LocalDiskMigrationService implements MigrationInterface
 
         $this->updateStep($migration, 'starting-vm', 100, 'VM started — migration complete');
 
-        Log::info(__METHOD__ . ' | Start action dispatched for cloned VM id=' . $vm->id . ' uuid=' . $vm->uuid);
+        Log::info(__METHOD__ . self::logTag() . ' | Start action dispatched for cloned VM id=' . $vm->id . ' uuid=' . $vm->uuid);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1684,7 +1684,8 @@ class LocalDiskMigrationService implements MigrationInterface
             'options'    => json_encode($options),
         ]);
 
-        Log::info('[LocalDiskMigrationService] Starting migration: ' . $migration->uuid);
+        self::tagLogs($migration->uuid);
+        Log::info('[LocalDiskMigrationService]' . self::logTag() . ' Starting migration: ' . $migration->uuid);
 
         try {
             $this->preFlightChecks($migration);
@@ -1742,7 +1743,7 @@ class LocalDiskMigrationService implements MigrationInterface
         )['output'] ?? '');
 
         if ($vgExists === 'ok') {
-            Log::info(__METHOD__ . ' | LVM VG found: ' . $vgPath . ' on ' . $host->name);
+            Log::info(__METHOD__ . self::logTag() . ' | LVM VG found: ' . $vgPath . ' on ' . $host->name);
             return $vgPath;
         }
 
@@ -1753,14 +1754,31 @@ class LocalDiskMigrationService implements MigrationInterface
         )['output'] ?? '');
 
         if ($found !== '') {
-            Log::info(__METHOD__ . ' | EXT SR mount found: ' . $found . ' on ' . $host->name);
+            Log::info(__METHOD__ . self::logTag() . ' | EXT SR mount found: ' . $found . ' on ' . $host->name);
             return $found;
         }
 
-        Log::warning(__METHOD__ . ' | SR ' . $srUuid . ': no LVM VG at ' . $vgPath
+        Log::warning(__METHOD__ . self::logTag() . ' | SR ' . $srUuid . ': no LVM VG at ' . $vgPath
             . ' and no EXT mount under /var/run/sr-mount on ' . $host->name);
 
         return null;
+    }
+
+    /**
+     * Uuid of the migration this process is working on. It is put into every migration log line
+     * ("[migration <uuid>]"), so one search on the uuid returns the whole story of a migration.
+     * Set by every step (updateStep) and by the queued actions; a worker handles one job at a time.
+     */
+    private static ?string $logMigration = null;
+
+    public static function tagLogs(?string $migrationUuid): void
+    {
+        self::$logMigration = $migrationUuid;
+    }
+
+    public static function logTag(): string
+    {
+        return self::$logMigration ? ' [migration ' . self::$logMigration . ']' : '';
     }
 
     private function updateStep(
@@ -1769,13 +1787,15 @@ class LocalDiskMigrationService implements MigrationInterface
         int $progress,
         string $message
     ): void {
+        self::tagLogs($migration->uuid);
+
         $migration->updateQuietly([
             'current_step' => $step,
             'progress'     => $progress,
             'step_message' => $message,
         ]);
 
-        Log::info('[LocalDiskMigrationService] [' . $step . '] ' . $message);
+        Log::info('[LocalDiskMigrationService]' . self::logTag() . ' [' . $step . '] ' . $message);
     }
 
     /**
@@ -1873,7 +1893,7 @@ class LocalDiskMigrationService implements MigrationInterface
             );
         }
 
-        Log::info(__METHOD__ . ' | Creating network on target: ' . $networkModel->name . ' (VLAN ' . $vlan . ')');
+        Log::info(__METHOD__ . self::logTag() . ' | Creating network on target: ' . $networkModel->name . ' (VLAN ' . $vlan . ')');
         $newCmni = ComputeMemberXenService::createNetwork($target, $networkModel);
 
         return $newCmni->network_uuid;
@@ -1886,13 +1906,13 @@ class LocalDiskMigrationService implements MigrationInterface
      */
     public static function performCommand(string $command, ComputeMembers $computeMember, ?string $logAs = null): array
     {
-        logger()->debug('[LocalDiskMigrationService] [ComputeMember:' . $computeMember->name . '] $ ' . ($logAs ?? $command));
+        logger()->debug('[LocalDiskMigrationService]' . self::logTag() . ' [ComputeMember:' . $computeMember->name . '] $ ' . ($logAs ?? $command));
 
         $result = $computeMember->is_management_agent_available
             ? $computeMember->performAgentCommand($command)
             : $computeMember->performSSHCommand($command);
 
-        logger()->debug('[LocalDiskMigrationService] [ComputeMember:' . $computeMember->name . '] out: '
+        logger()->debug('[LocalDiskMigrationService]' . self::logTag() . ' [ComputeMember:' . $computeMember->name . '] out: '
             . trim($result['output'] ?? '')
             . ($result['error'] ? ' | err: ' . trim($result['error']) : ''));
 
@@ -1926,7 +1946,7 @@ class LocalDiskMigrationService implements MigrationInterface
                 . (!empty($result['error']) ? ': ' . trim($result['error']) : ''));
         }
 
-        Log::info(__METHOD__ . ' | Mounted ' . $share . ' at ' . $mountPoint . ' on ' . $host->name);
+        Log::info(__METHOD__ . self::logTag() . ' | Mounted ' . $share . ' at ' . $mountPoint . ' on ' . $host->name);
     }
 
     /** File size in bytes on the host, or null if the file does not exist. */
