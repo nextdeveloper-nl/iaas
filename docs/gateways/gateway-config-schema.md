@@ -110,9 +110,9 @@ Notes:
 - **Concurrency:** send the revision you last read as `If-Match: <n>` (or `?revision=<n>`); if the
   configuration has moved on you get **409** instead of overwriting someone else's edit. Omit it to
   skip the check.
-- These are distinct from the older driver-backed `/firewall-rules` and `/port-forwards` endpoints,
-  which act on the live appliance one rule at a time. The config endpoints change the desired state,
-  and the agent applies it.
+- These endpoints are the only way to manage rules, NAT and the rest: the older driver-backed
+  `/firewall-rules` and `/port-forwards` endpoints were removed. They change the desired state, and the
+  agent applies it.
 
 ## Adding a section or field
 

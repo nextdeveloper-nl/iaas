@@ -203,12 +203,6 @@ class VirtualMachinesMetadataService extends AbstractVirtualMachinesService
         if (self::isPfSenseCe($vm)) {
             $allowedOperations = array_merge($allowedOperations, [
                 'pfsense.set_password',
-                'pfsense.firewall.list',
-                'pfsense.firewall.create',
-                'pfsense.firewall.delete',
-                'pfsense.nat.list',
-                'pfsense.nat.create',
-                'pfsense.nat.delete',
             ]);
         }
 

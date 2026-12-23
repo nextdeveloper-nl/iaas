@@ -8,8 +8,6 @@ use Illuminate\Validation\ValidationException;
 use NextDeveloper\Commons\Exceptions\NotFoundException;
 use NextDeveloper\Commons\Helpers\MetaHelper;
 use NextDeveloper\IAAS\Actions\VirtualMachines\Commit;
-use NextDeveloper\IAAS\Contracts\FirewallRuleCapableInterface;
-use NextDeveloper\IAAS\Contracts\NatCapableInterface;
 use NextDeveloper\IAAS\Database\Models\Gateways;
 use NextDeveloper\IAAS\Database\Models\Networks;
 use NextDeveloper\IAAS\Database\Models\RepositoryImages;
@@ -186,82 +184,6 @@ class GatewaysService extends AbstractGatewaysService
         $driver = app(GatewayDriverManager::class)->requireAdapter($gateway);
 
         return $driver->healthCheck($gateway);
-    }
-
-    /** @return \NextDeveloper\IAAS\ValueObjects\GatewayFirewallRule[] */
-    public static function listFirewallRules(string $gatewayRef): array
-    {
-        return self::firewallRuleDriver($gatewayRef, function ($driver, $gateway) {
-            return $driver->listRules($gateway);
-        });
-    }
-
-    public static function createFirewallRule(string $gatewayRef, array $rule): \NextDeveloper\IAAS\ValueObjects\GatewayFirewallRule
-    {
-        return self::firewallRuleDriver($gatewayRef, function ($driver, $gateway) use ($rule) {
-            return $driver->createRule($gateway, $rule);
-        });
-    }
-
-    public static function deleteFirewallRule(string $gatewayRef, string $ruleRef): bool
-    {
-        return self::firewallRuleDriver($gatewayRef, function ($driver, $gateway) use ($ruleRef) {
-            return $driver->deleteRule($gateway, $ruleRef);
-        });
-    }
-
-    /** @return \NextDeveloper\IAAS\ValueObjects\GatewayPortForward[] */
-    public static function listPortForwards(string $gatewayRef): array
-    {
-        return self::natDriver($gatewayRef, function ($driver, $gateway) {
-            return $driver->listPortForwards($gateway);
-        });
-    }
-
-    public static function createPortForward(string $gatewayRef, array $forward): \NextDeveloper\IAAS\ValueObjects\GatewayPortForward
-    {
-        return self::natDriver($gatewayRef, function ($driver, $gateway) use ($forward) {
-            return $driver->createPortForward($gateway, $forward);
-        });
-    }
-
-    public static function deletePortForward(string $gatewayRef, string $forwardRef): bool
-    {
-        return self::natDriver($gatewayRef, function ($driver, $gateway) use ($forwardRef) {
-            return $driver->deletePortForward($gateway, $forwardRef);
-        });
-    }
-
-    /**
-     * Resolves the gateway + its driver and runs $callback against it, guarding that the
-     * driver actually supports firewall-rule management (same instanceof-guard convention
-     * as VirtualMachineManager's snapshot/clone capability checks).
-     */
-    private static function firewallRuleDriver(string $gatewayRef, \Closure $callback)
-    {
-        $gateway = self::getByRef($gatewayRef);
-        $driver = app(GatewayDriverManager::class)->requireAdapter($gateway);
-
-        if (!$driver instanceof FirewallRuleCapableInterface) {
-            throw new \Exception("Gateway type {$gateway->gateway_type} does not support firewall rule management");
-        }
-
-        return $callback($driver, $gateway);
-    }
-
-    /**
-     * Same as firewallRuleDriver(), guarding NAT/port-forward capability instead.
-     */
-    private static function natDriver(string $gatewayRef, \Closure $callback)
-    {
-        $gateway = self::getByRef($gatewayRef);
-        $driver = app(GatewayDriverManager::class)->requireAdapter($gateway);
-
-        if (!$driver instanceof NatCapableInterface) {
-            throw new \Exception("Gateway type {$gateway->gateway_type} does not support NAT/port-forward management");
-        }
-
-        return $callback($driver, $gateway);
     }
 
     // -- Configuration document (gateway.json, schema v1) ---------------------------------

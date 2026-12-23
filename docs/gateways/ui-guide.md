@@ -171,80 +171,17 @@ build it twice.
 - "Retry" re-dispatches `provision-gateway`. Don't auto-retry from the frontend beyond
   the backend's own retry budget — surface the failure and let the user decide.
 
-## Screen/panel: Firewall Rules
+## Screens: Firewall Rules, Port Forwards and the rest of the configuration
 
-A simple list + create form, scoped to one gateway.
-
-| Column | Source field |
-|---|---|
-| Interface | `interface` (e.g. `wan`/`lan`/`opt1`) — pfSense's logical interface name, not the network's own name |
-| Action | `action` (`pass` / `block` / `reject`) — render as a colored tag (pass=green, block=amber, reject=red) |
-| Protocol | `protocol` |
-| Source → Destination | `source` → `destination` |
-| Port | `port` |
-| Description | `description` |
-| — | delete button, using the row's `ref` |
-
-**Create form fields**, mapped 1:1 to `POST .../firewall-rules`:
-
-- Interface — select (`wan`/`lan`/`opt1`/...), default `wan` if omitted. Populate the
-  options from the gateway's own interfaces if you have that list available;
-  otherwise a plain text field defaulting to `wan` is fine for the pfSense-only launch.
-- Action — select: Pass / Block / Reject (`pass`/`block`/`reject`)
-- Protocol — text or select (tcp/udp/icmp/any) — the API takes any string, but a
-  constrained select avoids typos
-- Source — text, default `any`
-- Destination — text, default `any`
-- Port — text (optional — leave blank for "any port"; a single port like `443` or a
-  `low-high` range like `8000-9000` both work, it's passed through as-is)
-- Description — text (optional, but strongly encourage it — this is the only
-  human-readable label on a rule, and rules are otherwise opaque tuples)
-
-No "edit" — deleting and recreating is simpler than modeling partial updates against
-a driver that may not support them uniformly. Match this to whatever the design
-system's existing "add tag / add rule"-style list pattern already does.
-
-**Empty state**: "No firewall rules yet. Traffic follows pfSense's default policy
-until you add one." — don't imply a rule is required to have working NAT/DHCP; it
-isn't.
-
-## Screen/panel: Port Forwards
-
-Same shape as Firewall Rules, mapped to `POST .../port-forwards`:
-
-| Column | Source field |
-|---|---|
-| Interface | `interface` — the interface traffic arrives on, usually `wan` |
-| Protocol | `protocol` (tcp/udp) |
-| External Port | `external_port` |
-| Forwards to | `internal_ip` : `internal_port` |
-| Description | `description` |
-| — | delete, using `ref` |
-
-**Create form**: Interface (select/text, default `wan`), Protocol (tcp/udp select),
-External Port (integer, 1–65535), Internal IP (IP input — validate against the
-network's own CIDR client-side as a nice-to-have, since a forward to an IP outside the
-LAN silently does nothing useful), Internal Port (integer, 1–65535), Description
-(optional).
-
-**Port ranges aren't supported here yet** — unlike the firewall rule's `port` field,
-`external_port`/`internal_port` are plain integers end-to-end (single port only). The
-underlying agent operation accepts `low-high` ranges, but this pass doesn't expose
-that; keep the inputs as single-port number fields, not range pickers.
+These are no longer separate driver-backed endpoints. They are lists inside the gateway's
+configuration document (`firewall/rules`, `nat/port_forwards`, `dhcp/...`, `vpn/...`), edited with
+`POST/PATCH/PUT/DELETE /iaas/gateways/{ref}/config/{path}`. Rules can be edited in place. See
+`gateway-config-schema.md` for the document and `leo4/docs/firewall/frontend-guide.md` for the UI guide.
 
 ## Cross-cutting concerns
 
-- **Rule/NAT create-or-delete calls can now time out**, distinct from a validation or
-  capability error — the request reaches the gateway VM's agent over NATS and the
-  agent didn't reply in time (box unreachable, agent not running, etc.). Show this as
-  "The gateway didn't respond in time — check its health status and try again," not
-  as a form-field error, and don't auto-retry from the frontend; let the user retry
-  manually once the health card shows reachable again.
-- **A create/delete can also fail for a pfSense-side reason** (bad params the API
-  itself didn't catch, an unknown `tracker` on delete, etc.) — these come back as a
-  plain exception message from the backend (e.g. `pfSense agent operation
-  'pfsense.firewall.create' failed: ...`); show it as-is, same treatment as the
-  capability-error case below.
+- **A saved edit is not an applied edit.** The config endpoints answer once the change is validated
+  and stored; the agent applies it afterwards (retrying on failure). Show "saved, applying", not "applied".
 - **Don't build a "gateway_type" (driver/vendor) picker beyond a simple default for
   this launch.** The multi-vendor design exists so it *can* be added later without
   backend changes, but until a second driver actually ships, exposing that choice in
@@ -257,11 +194,8 @@ that; keep the inputs as single-port number fields, not range pickers.
   firewall (VM, rules, and configuration)." — this is a real, hard-to-reverse action
   now that the cleanup bug is fixed; previously it silently orphaned everything, so
   there was nothing to warn about before.
-- **Errors from rule/NAT endpoints can be capability errors, not validation errors** —
-  e.g. `"Gateway type X does not support NAT/port-forward management"` if a future
-  non-pfSense driver doesn't implement that capability. Surface these as plain
-  messages (they're already human-readable), don't try to map them to form-field
-  errors.
+- **Validation errors come back as 422 with a path per message** (`$.firewall.rules[0].destination_port ...`);
+  map them to form fields, and show unmapped ones in a banner.
 - **The health check is a real network call to the appliance**, not a cached DB flag —
   don't poll it faster than every ~15s per gateway, and don't poll at all for gateways
   the user isn't currently looking at.
