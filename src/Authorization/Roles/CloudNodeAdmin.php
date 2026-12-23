@@ -82,6 +82,11 @@ class CloudNodeAdmin extends AbstractRole implements IAuthorizationRole, RoleToE
 
             'iaas_customer_resources_perspective:read',
 
+            //  Operators see the migrations of the VMs they move (list, show, warm migration status in the panel).
+            //  Read only on purpose: migrations are created and changed through the migration service/API
+            //  (warm/approve and the step calls), not by writing the table, so there is no create/update/delete here.
+            'iaas_virtual_machine_migrations:read',
+
             'iaas_cloud_nodes:read',
             'iaas_cloud_nodes:update',
             'iaas_cloud_nodes:create',
