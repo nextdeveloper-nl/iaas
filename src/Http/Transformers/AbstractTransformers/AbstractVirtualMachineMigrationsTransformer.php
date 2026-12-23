@@ -55,12 +55,12 @@ class AbstractVirtualMachineMigrationsTransformer extends AbstractTransformer
     public function transform(VirtualMachineMigrations $model)
     {
                                                 $iaasVirtualMachineId = \NextDeveloper\IAAS\Database\Models\VirtualMachines::where('id', $model->iaas_virtual_machine_id)->first();
-                                                            $sourceIaasComputeMemberId = \NextDeveloper\\Database\Models\SourceIaasComputeMembers::where('id', $model->source_iaas_compute_member_id)->first();
-                                                            $targetIaasComputeMemberId = \NextDeveloper\\Database\Models\TargetIaasComputeMembers::where('id', $model->target_iaas_compute_member_id)->first();
-                                                            $sourceIaasStorageVolumeId = \NextDeveloper\\Database\Models\SourceIaasStorageVolumes::where('id', $model->source_iaas_storage_volume_id)->first();
-                                                            $targetIaasStorageVolumeId = \NextDeveloper\\Database\Models\TargetIaasStorageVolumes::where('id', $model->target_iaas_storage_volume_id)->first();
-                                                            $sourceIaasStorageMemberId = \NextDeveloper\\Database\Models\SourceIaasStorageMembers::where('id', $model->source_iaas_storage_member_id)->first();
-                                                            $targetIaasStorageMemberId = \NextDeveloper\\Database\Models\TargetIaasStorageMembers::where('id', $model->target_iaas_storage_member_id)->first();
+                                                            $sourceIaasComputeMemberId = \NextDeveloper\IAAS\Database\Models\ComputeMembers::where('id', $model->source_iaas_compute_member_id)->first();
+                                                            $targetIaasComputeMemberId = \NextDeveloper\IAAS\Database\Models\ComputeMembers::where('id', $model->target_iaas_compute_member_id)->first();
+                                                            $sourceIaasStorageVolumeId = \NextDeveloper\IAAS\Database\Models\StorageVolumes::where('id', $model->source_iaas_storage_volume_id)->first();
+                                                            $targetIaasStorageVolumeId = \NextDeveloper\IAAS\Database\Models\StorageVolumes::where('id', $model->target_iaas_storage_volume_id)->first();
+                                                            $sourceIaasStorageMemberId = \NextDeveloper\IAAS\Database\Models\StorageMembers::where('id', $model->source_iaas_storage_member_id)->first();
+                                                            $targetIaasStorageMemberId = \NextDeveloper\IAAS\Database\Models\StorageMembers::where('id', $model->target_iaas_storage_member_id)->first();
                                                             $iamAccountId = \NextDeveloper\IAM\Database\Models\Accounts::where('id', $model->iam_account_id)->first();
                                                             $iamUserId = \NextDeveloper\IAM\Database\Models\Users::where('id', $model->iam_user_id)->first();
                         

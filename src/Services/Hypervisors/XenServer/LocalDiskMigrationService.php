@@ -1273,7 +1273,8 @@ class LocalDiskMigrationService implements MigrationInterface
 
             $options['rollback_snapshot'] = [
                 'snapshotted_at'  => now()->toIso8601String(),
-                'virtual_machine' => $vm->toArray(),
+                // The VM's password is not copied into the snapshot: the migration options are readable through the API.
+                'virtual_machine' => \Illuminate\Support\Arr::except($vm->toArray(), ['password']),
                 'virtual_disks'   => $disksSnapshot,
                 'network_cards'   => $nicsSnapshot,
             ];
