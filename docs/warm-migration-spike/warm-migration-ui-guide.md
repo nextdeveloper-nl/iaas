@@ -52,13 +52,12 @@ cutover time.
      "vm_id": "<vm uuid>",
      "target_compute_member_id": "<host uuid>",
      "target_storage_volume_id": "<sr uuid, optional>",
-     "nfs_share": "10.1.32.140:/storage/vm-migrate",
      "rounds": 2,
      "cutover_at": "2026-12-24T02:00:00+03:00"
    }
    ```
-   - `nfs_share`: `server:/path`, an NFS export mounted on both hosts. Default it from a setting, the operator rarely
-     changes it.
+   - There is no NFS field: the share is fixed on the server (`IAAS_MIGRATION_NFS_SHARE`). If it is not set, approve
+     answers with an error that says so.
    - `rounds`: how many extra copy rounds before the cutover (default 2, 0 to 20). More rounds = smaller last copy =
      shorter downtime, but a longer phase 1.
    - `cutover_at`: optional, ISO 8601, must be in the future. With it the platform shuts the VM down and switches by

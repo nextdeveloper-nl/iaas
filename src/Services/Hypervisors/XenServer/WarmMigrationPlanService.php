@@ -78,7 +78,9 @@ class WarmMigrationPlanService
     {
         self::assertOperator();
 
-        $nfsShare  = (string) ($input['nfs_share'] ?? '');
+        //  The NFS share is fixed server side (config iaas.migration.nfs_share). The API never takes a destination
+        //  from the caller, so an operator cannot point VM disk exports at an arbitrary NFS server.
+        $nfsShare  = (string) config('iaas.migration.nfs_share');
         $rounds    = (int) ($input['rounds'] ?? self::DEFAULT_ROUNDS);
         $cutoverAt = !empty($input['cutover_at']) ? Carbon::parse($input['cutover_at']) : null;
 
@@ -333,7 +335,9 @@ class WarmMigrationPlanService
     {
         //  server:/path - it is put into a mount command on the hypervisors, so keep it to plain characters.
         if (!preg_match('#^[A-Za-z0-9._-]+:/[A-Za-z0-9._/-]*$#', $nfsShare)) {
-            throw new \InvalidArgumentException('nfs_share must look like <server>:/<path>, got: ' . $nfsShare);
+            throw new \InvalidArgumentException(
+                'The migration NFS share is not configured on the server (IAAS_MIGRATION_NFS_SHARE must be <server>:/<path>).'
+            );
         }
     }
 

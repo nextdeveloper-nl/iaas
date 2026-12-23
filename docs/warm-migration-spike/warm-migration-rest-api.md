@@ -36,11 +36,11 @@ Returns the plan. Check `is_feasible` and `warnings`.
 ```http
 POST /iaas/virtual-machine-migrations/warm/approve
 { "vm_id": "<vm uuid>", "target_compute_member_id": "<compute member uuid>", "target_storage_volume_id": "<sr uuid, optional>",
-  "nfs_share": "10.1.32.140:/storage/vm-migrate", "rounds": 2, "cutover_at": "2026-12-24T02:00:00+03:00" }
+  "rounds": 2, "cutover_at": "2026-12-24T02:00:00+03:00" }
 ```
 The plan is computed again on the server from these ids and is never taken from the request. It is refused when it is
 not feasible. `rounds` (default 2) is the number of delta rounds after the seed; `cutover_at` is optional and must be
-in the future.
+in the future. The NFS share is not sent by the client; it is fixed in server config (`IAAS_MIGRATION_NFS_SHARE`).
 
 ```http
 POST /iaas/virtual-machine-migrations/<migration id>/warm/start

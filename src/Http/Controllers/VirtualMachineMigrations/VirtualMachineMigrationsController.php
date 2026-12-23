@@ -479,7 +479,6 @@ class VirtualMachineMigrationsController extends AbstractController
      *   target_compute_member_id   string   required  UUID of the target ComputeMember
      *   target_storage_volume_id   string   optional  UUID of the storage volume (SR) for all disks on the target
      *   preferred_storage_type     string   optional  e.g. local, ssd (ignored when target_storage_volume_id is given)
-     *   nfs_share                  string   required  server:/path, mounted on both hosts (snapshot export and deltas)
      *   rounds                     integer  optional  Delta rounds after the seed, default 2
      *   cutover_at                 string   optional  ISO 8601 time in the future; the downtime phase then starts by itself
      */
@@ -490,7 +489,7 @@ class VirtualMachineMigrationsController extends AbstractController
             'target_compute_member_id' => 'required|string',
             'target_storage_volume_id' => 'sometimes|nullable|string',
             'preferred_storage_type'   => 'sometimes|nullable|string',
-            'nfs_share'                => 'required|string',
+            //  no nfs_share here on purpose: the share is fixed in server config (iaas.migration.nfs_share)
             'rounds'                   => 'sometimes|integer|min:0|max:' . WarmMigrationPlanService::MAX_ROUNDS,
             'cutover_at'               => 'sometimes|nullable|date',
         ]);
