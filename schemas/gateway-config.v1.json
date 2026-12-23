@@ -1,0 +1,791 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "gateway-config.v1.json",
+  "title": "Gateway (firewall) configuration, schema v1",
+  "description": "One vendor-neutral desired-state document for every firewall. Written to the config ISO as gateway.json and pushed over NATS as firewall.config.apply; the firewall agent translates it to its own backend. Every list entity carries a stable id (uuid) so the agent can diff create/update/delete. Cross-references (group, certificate, backend, alias, ...) are checked by GatewayConfigurationValidator, not by this file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "gateway"],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "gateway": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision"],
+      "properties": {
+        "uuid": { "type": ["string", "null"] },
+        "revision": { "type": "integer", "minimum": 1 },
+        "generated_at": { "type": "string" }
+      }
+    },
+
+    "system": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hostname": { "type": "string", "pattern": "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$" },
+        "domain": { "type": "string", "maxLength": 253 },
+        "timezone": { "type": "string", "maxLength": 64 },
+        "dns_servers": { "type": "array", "items": { "$ref": "#/definitions/ipv4" } },
+        "ntp_servers": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 253 } },
+        "syslog": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "remote": { "type": "string", "pattern": "^[^\\s:]+:\\d{1,5}$" },
+            "protocol": { "enum": ["udp", "tcp"] }
+          }
+        },
+        "snmp": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "enabled": { "type": "boolean" } }
+        },
+        "admin_access": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ssh": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "port": { "$ref": "#/definitions/port" },
+                "allowed_sources": { "type": "array", "items": { "$ref": "#/definitions/endpoint" } }
+              }
+            },
+            "webui": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "port": { "$ref": "#/definitions/port" },
+                "allowed_sources": { "type": "array", "items": { "$ref": "#/definitions/endpoint" } }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    "interfaces": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "role", "nic"],
+        "properties": {
+          "id": { "$ref": "#/definitions/id" },
+          "role": { "enum": ["wan", "lan", "opt"] },
+          "nic": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Zero-based index of the VM's virtual network card; the agent maps it to its own device name." },
+          "vlan": { "type": "integer", "minimum": 1, "maximum": 4094 },
+          "mtu": { "type": "integer", "minimum": 576, "maximum": 9216 },
+          "ipv4": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mode"],
+            "properties": {
+              "mode": { "enum": ["static", "dhcp"] },
+              "address": { "$ref": "#/definitions/cidr4" },
+              "gateway": { "$ref": "#/definitions/ipv4" }
+            }
+          }
+        }
+      }
+    },
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["uuid", "destination", "gateway"],
+        "properties": {
+          "uuid": { "$ref": "#/definitions/id" },
+          "destination": { "$ref": "#/definitions/cidr4" },
+          "gateway": { "$ref": "#/definitions/ipv4" },
+          "description": { "$ref": "#/definitions/description" }
+        }
+      }
+    },
+
+    "users": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "name"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "name": { "$ref": "#/definitions/name" },
+              "privileges": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+            }
+          }
+        },
+        "accounts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "username"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "username": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$" },
+              "password_hash": { "type": "string", "pattern": "^\\$(2[aby]|5|6)\\$", "description": "A crypt/bcrypt hash only - plaintext passwords are rejected." },
+              "groups": { "type": "array", "items": { "$ref": "#/definitions/id" } },
+              "ssh_authorized_keys": { "type": "array", "items": { "type": "string", "pattern": "^(ssh-|ecdsa-)" } },
+              "expires_at": { "type": ["string", "null"] },
+              "disabled": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+
+    "firewall": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "name", "type", "values"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "name": { "type": "string", "pattern": "^[A-Za-z0-9_]{1,31}$" },
+              "type": { "enum": ["host", "network", "port", "url_table"] },
+              "values": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+              "refresh_hours": { "type": "integer", "minimum": 1 },
+              "description": { "$ref": "#/definitions/description" }
+            }
+          }
+        },
+        "schedules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "name", "days", "from", "to"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "name": { "$ref": "#/definitions/name" },
+              "days": { "type": "array", "minItems": 1, "items": { "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] } },
+              "from": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+              "to": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" }
+            }
+          }
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "interface", "action", "protocol"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "position": { "type": "integer", "minimum": 0 },
+              "interface": { "type": "string", "minLength": 1 },
+              "action": { "enum": ["pass", "block", "reject"] },
+              "protocol": { "enum": ["any", "tcp", "udp", "tcp/udp", "icmp"] },
+              "source": { "$ref": "#/definitions/endpoint" },
+              "destination": { "$ref": "#/definitions/endpoint" },
+              "source_port": { "$ref": "#/definitions/portSpec" },
+              "destination_port": { "$ref": "#/definitions/portSpec" },
+              "schedule": { "$ref": "#/definitions/id" },
+              "log": { "type": "boolean" },
+              "disabled": { "type": "boolean" },
+              "description": { "$ref": "#/definitions/description" }
+            }
+          }
+        },
+        "rate_limits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "name", "max_connections", "per_seconds"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "name": { "$ref": "#/definitions/name" },
+              "max_connections": { "type": "integer", "minimum": 1 },
+              "per_seconds": { "type": "integer", "minimum": 1 },
+              "overload_alias": { "type": "string", "pattern": "^[A-Za-z0-9_]{1,31}$" }
+            }
+          }
+        }
+      }
+    },
+
+    "nat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "outbound": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "mode": { "enum": ["automatic", "hybrid", "manual", "disabled"] } }
+        },
+        "port_forwards": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "interface", "protocol", "external_port", "internal_ip", "internal_port"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "interface": { "type": "string", "minLength": 1 },
+              "protocol": { "enum": ["tcp", "udp", "tcp/udp"] },
+              "external_port": { "$ref": "#/definitions/portSpec" },
+              "internal_ip": { "$ref": "#/definitions/ipv4" },
+              "internal_port": { "$ref": "#/definitions/portSpec" },
+              "firewall_rule": { "enum": ["auto", "none"] },
+              "description": { "$ref": "#/definitions/description" }
+            }
+          }
+        },
+        "one_to_one": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "interface", "external_ip", "internal_ip"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "interface": { "type": "string", "minLength": 1 },
+              "external_ip": { "$ref": "#/definitions/ipv4" },
+              "internal_ip": { "$ref": "#/definitions/ipv4" },
+              "description": { "$ref": "#/definitions/description" }
+            }
+          }
+        }
+      }
+    },
+
+    "dhcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "servers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "interface"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "interface": { "type": "string", "minLength": 1 },
+              "enabled": { "type": "boolean" },
+              "range": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["from", "to"],
+                "properties": { "from": { "$ref": "#/definitions/ipv4" }, "to": { "$ref": "#/definitions/ipv4" } }
+              },
+              "lease_time_seconds": { "type": "integer", "minimum": 60 },
+              "dns_servers": { "type": "array", "items": { "$ref": "#/definitions/ipv4" } },
+              "domain": { "type": "string", "maxLength": 253 },
+              "gateway": { "$ref": "#/definitions/ipv4" },
+              "static_mappings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["uuid", "mac", "ip"],
+                  "properties": {
+                    "uuid": { "$ref": "#/definitions/id" },
+                    "mac": { "$ref": "#/definitions/mac" },
+                    "ip": { "$ref": "#/definitions/ipv4" },
+                    "hostname": { "type": "string", "pattern": "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$" },
+                    "description": { "$ref": "#/definitions/description" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "dns_resolver": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "host_overrides": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["uuid", "host", "domain", "ip"],
+                "properties": {
+                  "uuid": { "$ref": "#/definitions/id" },
+                  "host": { "type": "string", "minLength": 1, "maxLength": 63 },
+                  "domain": { "type": "string", "minLength": 1, "maxLength": 253 },
+                  "ip": { "$ref": "#/definitions/ipv4" }
+                }
+              }
+            },
+            "domain_overrides": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["uuid", "domain", "forward_to"],
+                "properties": {
+                  "uuid": { "$ref": "#/definitions/id" },
+                  "domain": { "type": "string", "minLength": 1, "maxLength": 253 },
+                  "forward_to": { "$ref": "#/definitions/ipv4" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    "certificates": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "authorities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "name", "source"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "name": { "$ref": "#/definitions/name" },
+              "source": { "enum": ["generate", "import"] },
+              "key_type": { "$ref": "#/definitions/keyType" },
+              "valid_days": { "type": "integer", "minimum": 1, "maximum": 7300 },
+              "certificate_pem": { "type": "string" },
+              "private_key_ref": { "$ref": "#/definitions/secretRef" }
+            }
+          }
+        },
+        "certificates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "name", "source"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "name": { "$ref": "#/definitions/name" },
+              "source": { "enum": ["generate", "import", "acme"] },
+              "ca": { "$ref": "#/definitions/id" },
+              "acme": { "$ref": "#/definitions/id" },
+              "common_name": { "type": "string", "minLength": 1, "maxLength": 253 },
+              "key_type": { "$ref": "#/definitions/keyType" },
+              "valid_days": { "type": "integer", "minimum": 1, "maximum": 7300 },
+              "usage": { "enum": ["server", "user"] },
+              "certificate_pem": { "type": "string" },
+              "private_key_ref": { "$ref": "#/definitions/secretRef" }
+            }
+          }
+        },
+        "acme": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "name", "domains", "account_email"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "name": { "$ref": "#/definitions/name" },
+              "provider": { "type": "string", "minLength": 1 },
+              "challenge": { "enum": ["http-01", "dns-01"] },
+              "domains": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1, "maxLength": 253 } },
+              "account_email": { "type": "string", "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$" },
+              "renew_days_before": { "type": "integer", "minimum": 1, "maximum": 89 },
+              "on_issue": { "type": "array", "items": { "type": "string", "pattern": "^reload:[a-z_]+$" } }
+            }
+          }
+        }
+      }
+    },
+
+    "vpn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "wireguard": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "name", "listen_port", "address"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "name": { "$ref": "#/definitions/name" },
+              "enabled": { "type": "boolean" },
+              "listen_port": { "$ref": "#/definitions/port" },
+              "address": { "$ref": "#/definitions/cidr4" },
+              "private_key_ref": { "$ref": "#/definitions/secretRef" },
+              "peers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["uuid", "name", "public_key", "allowed_ips"],
+                  "properties": {
+                    "uuid": { "$ref": "#/definitions/id" },
+                    "name": { "$ref": "#/definitions/name" },
+                    "public_key": { "type": "string", "pattern": "^[A-Za-z0-9+/]{43}=$" },
+                    "preshared_key_ref": { "$ref": "#/definitions/secretRef" },
+                    "endpoint": { "type": "string", "pattern": "^[^\\s:]+:\\d{1,5}$" },
+                    "allowed_ips": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/cidr4" } },
+                    "keepalive": { "type": "integer", "minimum": 0, "maximum": 65535 },
+                    "user": { "$ref": "#/definitions/id" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "openvpn": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "servers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["uuid", "name", "protocol", "port", "tunnel_network", "certificate", "ca"],
+                "properties": {
+                  "uuid": { "$ref": "#/definitions/id" },
+                  "name": { "$ref": "#/definitions/name" },
+                  "enabled": { "type": "boolean" },
+                  "mode": { "enum": ["remote_access", "site_to_site"] },
+                  "protocol": { "enum": ["udp4", "tcp4", "udp6", "tcp6"] },
+                  "port": { "$ref": "#/definitions/port" },
+                  "tunnel_network": { "$ref": "#/definitions/cidr4" },
+                  "certificate": { "$ref": "#/definitions/id" },
+                  "ca": { "$ref": "#/definitions/id" },
+                  "auth": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "type": { "enum": ["local_user", "certificate"] },
+                      "user_groups": { "type": "array", "items": { "$ref": "#/definitions/id" } },
+                      "mfa": { "enum": ["none", "totp"] }
+                    }
+                  },
+                  "pushed_routes": { "type": "array", "items": { "$ref": "#/definitions/cidr4" } },
+                  "pushed_dns": { "type": "array", "items": { "$ref": "#/definitions/ipv4" } },
+                  "cipher": { "type": "string", "minLength": 1 },
+                  "digest": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
+            "client_export": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": { "enabled": { "type": "boolean" } }
+            }
+          }
+        },
+        "ipsec": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "name", "remote_gateway", "phase1", "phase2"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "name": { "$ref": "#/definitions/name" },
+              "enabled": { "type": "boolean" },
+              "ike_version": { "enum": [1, 2] },
+              "remote_gateway": { "type": "string", "minLength": 1, "maxLength": 253 },
+              "phase1": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["auth", "encryption", "hash", "dh_group"],
+                "properties": {
+                  "auth": { "enum": ["psk", "certificate"] },
+                  "psk_ref": { "$ref": "#/definitions/secretRef" },
+                  "encryption": { "type": "string", "minLength": 1 },
+                  "hash": { "type": "string", "minLength": 1 },
+                  "dh_group": { "type": "integer", "minimum": 1 },
+                  "lifetime": { "type": "integer", "minimum": 60 }
+                }
+              },
+              "phase2": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["uuid", "local_subnet", "remote_subnet"],
+                  "properties": {
+                    "uuid": { "$ref": "#/definitions/id" },
+                    "local_subnet": { "$ref": "#/definitions/cidr4" },
+                    "remote_subnet": { "$ref": "#/definitions/cidr4" },
+                    "protocol": { "enum": ["esp", "ah"] },
+                    "encryption": { "type": "string", "minLength": 1 },
+                    "lifetime": { "type": "integer", "minimum": 60 }
+                  }
+                }
+              },
+              "dpd": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": { "type": "boolean" },
+                  "delay": { "type": "integer", "minimum": 1 },
+                  "max_failures": { "type": "integer", "minimum": 1 }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    "load_balancer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "frontends": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "name", "listen", "mode"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "name": { "$ref": "#/definitions/name" },
+              "listen": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["address", "port"],
+                  "properties": { "address": { "$ref": "#/definitions/endpoint" }, "port": { "$ref": "#/definitions/port" } }
+                }
+              },
+              "mode": { "enum": ["http", "tcp"] },
+              "ssl": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": { "type": "boolean" },
+                  "certificate": { "$ref": "#/definitions/id" },
+                  "min_version": { "enum": ["TLSv1.2", "TLSv1.3"] },
+                  "hsts": { "type": "boolean" },
+                  "http2": { "type": "boolean" }
+                }
+              },
+              "redirect_http_to_https": { "type": "boolean" },
+              "rules": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["uuid", "match", "backend"],
+                  "properties": {
+                    "uuid": { "$ref": "#/definitions/id" },
+                    "match": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "host": { "type": "string", "minLength": 1 },
+                        "path_prefix": { "type": "string", "pattern": "^/" }
+                      }
+                    },
+                    "backend": { "$ref": "#/definitions/id" }
+                  }
+                }
+              },
+              "default_backend": { "$ref": "#/definitions/id" }
+            }
+          }
+        },
+        "backends": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "name", "mode", "servers"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "name": { "$ref": "#/definitions/name" },
+              "mode": { "enum": ["http", "tcp"] },
+              "balance": { "enum": ["roundrobin", "leastconn", "source"] },
+              "health_check": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "type": { "enum": ["http", "tcp"] },
+                  "method": { "enum": ["GET", "HEAD", "OPTIONS"] },
+                  "path": { "type": "string", "pattern": "^/" },
+                  "interval_ms": { "type": "integer", "minimum": 100 },
+                  "rise": { "type": "integer", "minimum": 1 },
+                  "fall": { "type": "integer", "minimum": 1 }
+                }
+              },
+              "sticky": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": { "type": { "enum": ["cookie", "source_ip"] }, "name": { "type": "string", "minLength": 1 } }
+              },
+              "servers": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["uuid", "address", "port"],
+                  "properties": {
+                    "uuid": { "$ref": "#/definitions/id" },
+                    "address": { "$ref": "#/definitions/ipv4" },
+                    "port": { "$ref": "#/definitions/port" },
+                    "weight": { "type": "integer", "minimum": 0, "maximum": 256 },
+                    "ssl": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    "proxy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "forward": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "interfaces": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "port": { "$ref": "#/definitions/port" },
+            "transparent": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": { "http": { "type": "boolean" }, "https_ssl_bump": { "type": "boolean" } }
+            },
+            "acls": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["uuid", "action", "type", "values"],
+                "properties": {
+                  "uuid": { "$ref": "#/definitions/id" },
+                  "action": { "enum": ["allow", "deny"] },
+                  "type": { "enum": ["src", "dst", "dstdomain"] },
+                  "values": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+                }
+              }
+            },
+            "cache": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": { "enabled": { "type": "boolean" }, "size_mb": { "type": "integer", "minimum": 1 } }
+            }
+          }
+        }
+      }
+    },
+
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ids_ips": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "mode": { "enum": ["ids", "ips"] },
+            "interfaces": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "rulesets": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          }
+        },
+        "geo_block": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "countries": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z]{2}$" } },
+            "direction": { "enum": ["inbound", "outbound", "both"] }
+          }
+        },
+        "ssh_bruteforce_protection": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "max_attempts": { "type": "integer", "minimum": 1 },
+            "block_seconds": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    },
+
+    "ha": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "virtual_ips": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["uuid", "interface", "vrid", "address"],
+            "properties": {
+              "uuid": { "$ref": "#/definitions/id" },
+              "interface": { "type": "string", "minLength": 1 },
+              "vrid": { "type": "integer", "minimum": 1, "maximum": 255 },
+              "address": { "$ref": "#/definitions/cidr4" },
+              "priority": { "type": "integer", "minimum": 0, "maximum": 255 },
+              "password_ref": { "$ref": "#/definitions/secretRef" }
+            }
+          }
+        },
+        "config_sync": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "peer": { "type": ["string", "null"] } }
+        }
+      }
+    }
+  },
+
+  "definitions": {
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "description": { "type": "string", "maxLength": 255 },
+    "ipv4": { "type": "string", "format": "ipv4" },
+    "cidr4": { "type": "string", "format": "ipv4-cidr" },
+    "mac": { "type": "string", "format": "mac" },
+    "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "portSpec": {
+      "type": ["string", "integer"],
+      "minimum": 1,
+      "maximum": 65535,
+      "pattern": "^(any|alias:[A-Za-z0-9_]{1,31}|\\d{1,5}(-\\d{1,5})?)$"
+    },
+    "endpoint": {
+      "type": "string",
+      "pattern": "^(any|alias:[A-Za-z0-9_]{1,31}|[a-z0-9]+_(net|address)|\\d{1,3}(\\.\\d{1,3}){3}(/\\d{1,2})?)$"
+    },
+    "keyType": { "enum": ["rsa-2048", "rsa-4096", "ecdsa-p256", "ecdsa-p384"] },
+    "secretRef": {
+      "type": "string",
+      "pattern": "^(generate|ref:.+)$",
+      "description": "Secrets are never inlined: 'generate' makes the agent create the secret on the box, 'ref:<path>' points to one already there."
+    }
+  }
+}

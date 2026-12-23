@@ -10,6 +10,7 @@ use NextDeveloper\IAAS\Contracts\FirewallRuleCapableInterface;
 use NextDeveloper\IAAS\Contracts\GatewayDriverInterface;
 use NextDeveloper\IAAS\Contracts\NatCapableInterface;
 use NextDeveloper\IAAS\Database\Models\Gateways;
+use NextDeveloper\IAAS\Services\GatewayConfigurationService;
 use NextDeveloper\IAAS\Services\GatewaysService;
 use NextDeveloper\IAAS\ValueObjects\GatewayFirewallRule;
 use NextDeveloper\IAAS\ValueObjects\GatewayHealthStatus;
@@ -104,15 +105,8 @@ class PfSenseGatewayDriver implements GatewayDriverInterface, FirewallRuleCapabl
 
     public function applyConfiguration(Gateways $gateway): void
     {
-        $desired = $gateway->gateway_data ?? [];
-
-        foreach ($desired['rules'] ?? [] as $rule) {
-            $this->createRule($gateway, $rule);
-        }
-
-        foreach ($desired['nat'] ?? [] as $forward) {
-            $this->createPortForward($gateway, $forward);
-        }
+        //  One vendor-neutral document for every firewall; the agent translates it to pfSense.
+        GatewayConfigurationService::push($gateway);
     }
 
     public function teardown(Gateways $gateway): void

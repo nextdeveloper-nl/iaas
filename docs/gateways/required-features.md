@@ -23,6 +23,9 @@ and how to call it), `ui-guide.md` (what to build on top of it), and
 | R11 | A failure anywhere in provisioning (missing image, misconfiguration) is surfaced clearly to whoever's watching the resource — never a silent no-op, never an uncaught fatal error. | ✅ Implemented | `CannotFindAvailableResourceException` replaces the old uncaught `TypeError`; every skip/failure path (`create_gateway: false`, missing image, provisioning exception) leaves a `CommentsService::createSystemComment()` on the network. |
 | R12 | A caller can pick which firewall image provisions the gateway, instead of always getting the deployment's config-driven default — both at VDC-creation time and when provisioning/replacing a gateway explicitly. | ✅ Implemented (both entry points) | `iaas_repository_image_id`, threaded from `VdcCreateRequest`/`VirtualDatacenterController` → `VdcServices::createWizard()` → `Actions\Networks\Create`'s `repository_image_id` param, **and** from the explicit `provision-gateway` action's own `iaas_repository_image_id` request field → `Actions\Gateways\ProvisionGateway` — both converge on `GatewaysService::provisionForNetwork()`'s `repository_image_id` override. Must resolve to an `os = 'firewall'` `RepositoryImages` row available on the target cloud node's repositories, or provisioning fails the same way a missing config-driven image does (R11). |
 | R13 | Provisioning a gateway for a network that already has a *live* one is refused, not silently duplicated — but a stale reference to an already-deleted gateway/VM doesn't block provisioning forever. | ✅ Implemented | `Actions\Gateways\ProvisionGateway::handle()` checks `iaas_gateway_id` on a fresh load of the network; if set, it looks up the referenced `Gateways` row and its VM (bypassing `AuthorizationScope`/`LimitScope`, `withTrashed()`) to confirm they're actually alive before refusing. If either is gone/soft-deleted, it clears the stale FK (wrapped in `UserHelper::runAsAdmin()`, since this queue-worker context has no authenticated session for `NetworksObserver`'s authorization check to authorize against) and proceeds normally instead of leaving the network stuck. Needed because both old and new firewalls' LAN NIC want the same fixed IP (`10.128.0.1`), and `IpAddressesService::create()` has no uniqueness check — see "Replace an existing gateway's firewall image" in `changes-and-usage.md`. |
+| R14 | A firewall's complete configuration (users, VPNs, proxy, certificates, load balancing, DHCP/DNS, NAT, firewall rules, HA) is one versioned, validated document. | ✅ Implemented | `schemas/gateway-config.v1.json`, `GatewayConfigurationValidator`, saved in `Gateways.gateway_data` - see `gateway-config-schema.md`. |
+| R15 | A firewall VM gets that configuration on its config ISO at provisioning, and every later change reaches the running agent over NATS. | ✅ Implemented (platform side) | `gateway.json` via `VirtualMachinesXenService::updateConfigurationIso`; `GatewaysObserver` → `Jobs\Gateways\PushGatewayConfiguration` → `firewall.config.apply`. Needs the agent to implement `firewall.config.apply/get`. |
+| R16 | Any part of the configuration can be created, read, edited and deleted through the API, safely under concurrent edits. | ✅ Implemented | `/iaas/gateways/{ref}/config[/{path}]` → `GatewayConfigurationController`, `If-Match` revision check. |
 
 ## Non-functional requirements
 
@@ -42,13 +45,9 @@ and how to call it), `ui-guide.md` (what to build on top of it), and
 - **A second firewall vendor.** The abstraction exists to make this cheap later, but
   no second driver has been built — `gateway_type` has exactly one registered value
   (`pfsense`) today.
-- **HA/failover firewall pairs, VPN/site-to-site configuration, or any config beyond
-  basic firewall rules + NAT.** `gateway_data`'s schema is deliberately left open
-  (see below) rather than committing to a shape that would need to support these.
-- **A defined, versioned schema for `gateway_data`.** It's consumed as an open
-  `{rules: [...], nat: [...]}` shape by `applyConfiguration()`/`Actions\Gateways\Commit`
-  today; pinning down a real schema is a prerequisite for building anything more
-  automated on top of the bulk-apply path, not something this pass needed.
+- **Driving every config section from the platform's own drivers.** Beyond the per-rule/NAT
+  driver endpoints, configuration is a single vendor-neutral document applied by the firewall
+  agent (see `gateway-config-schema.md`); the platform does not translate it per vendor.
 
 ## External dependencies (outside what code alone can deliver)
 

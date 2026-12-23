@@ -816,6 +816,16 @@ Route::prefix('iaas')->group(
                 Route::post('{iaas_gateways}/firewall-rules', 'Gateways\GatewayFirewallRulesController@store');
                 Route::delete('{iaas_gateways}/firewall-rules/{rule}', 'Gateways\GatewayFirewallRulesController@destroy');
 
+                //  Configuration document (gateway.json, schema v1) - see docs/gateways/gateway-config-schema.md.
+                //  {path} walks the document, e.g. dhcp/servers/dh-0001/static_mappings/sm-0002.
+                Route::get('{iaas_gateways}/config', 'Gateways\GatewayConfigurationController@show');
+                Route::put('{iaas_gateways}/config', 'Gateways\GatewayConfigurationController@replace');
+                Route::get('{iaas_gateways}/config/{path}', 'Gateways\GatewayConfigurationController@node')->where('path', '.+');
+                Route::post('{iaas_gateways}/config/{path}', 'Gateways\GatewayConfigurationController@store')->where('path', '.+');
+                Route::put('{iaas_gateways}/config/{path}', 'Gateways\GatewayConfigurationController@update')->where('path', '.+');
+                Route::patch('{iaas_gateways}/config/{path}', 'Gateways\GatewayConfigurationController@patch')->where('path', '.+');
+                Route::delete('{iaas_gateways}/config/{path}', 'Gateways\GatewayConfigurationController@destroy')->where('path', '.+');
+
                 Route::get('{iaas_gateways}/port-forwards', 'Gateways\GatewayPortForwardsController@index');
                 Route::post('{iaas_gateways}/port-forwards', 'Gateways\GatewayPortForwardsController@store');
                 Route::delete('{iaas_gateways}/port-forwards/{forward}', 'Gateways\GatewayPortForwardsController@destroy');

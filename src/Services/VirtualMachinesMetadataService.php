@@ -212,6 +212,16 @@ class VirtualMachinesMetadataService extends AbstractVirtualMachinesService
             ]);
         }
 
+        //  Vendor-neutral operations for every firewall agent (pfSense, StratumFW, ...): whole-document
+        //  desired-state apply/read for gateway.json (schema v1), used by the NATS push on gateway_data
+        //  changes (see Jobs\Gateways\PushGatewayConfiguration).
+        if (GatewayConfigurationService::isFirewall($vm)) {
+            $allowedOperations = array_merge($allowedOperations, [
+                'firewall.config.apply',
+                'firewall.config.get',
+            ]);
+        }
+
         return [
             'nats' => [
                 'connection_type' => 'websocket',
