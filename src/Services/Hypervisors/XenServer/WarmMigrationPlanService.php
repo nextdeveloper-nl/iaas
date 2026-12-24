@@ -498,10 +498,24 @@ class WarmMigrationPlanService
             return;
         }
 
+        //  Fail closed: every host that is involved must be known. A VM without a host (draft) or a migration with a
+        //  missing source / target host used to be dropped from the list here, which left that side unchecked.
         if ($migration) {
-            $ids = array_filter([$migration->source_iaas_compute_member_id, $migration->target_iaas_compute_member_id]);
+            $ids = [$migration->source_iaas_compute_member_id, $migration->target_iaas_compute_member_id];
         } else {
-            $ids = array_filter([$vm?->iaas_compute_member_id, $target?->id]);
+            $ids = [];
+
+            if ($vm) {
+                $ids[] = $vm->iaas_compute_member_id;
+            }
+
+            if ($target) {
+                $ids[] = $target->id;
+            }
+        }
+
+        if (empty($ids) || in_array(null, $ids, true) || in_array('', $ids, true)) {
+            throw new NotAllowedException('You are not allowed to migrate virtual machines on this cloud node.');
         }
 
         $accountId = UserHelper::currentAccount()?->id;
