@@ -1673,6 +1673,38 @@ class LocalDiskMigrationService implements MigrationInterface
             'step_message' => 'Migration completed successfully',
         ]);
 
+        // The old VM must end up flagged as migrated out (status 'migrated' + features.migrated_out_at). Something has
+        // been seen overwriting it after syncDatabaseRecords, so look at it once more here: log what it is, and put the
+        // flag back when it is gone. The warning line names the state that was found, to find the writer.
+        $oldVm = VirtualMachines::withoutGlobalScope(AuthorizationScope::class)
+            ->where('id', $migration->iaas_virtual_machine_id)
+            ->first();
+
+        if ($oldVm) {
+            $oldFeatures = is_array($oldVm->features)
+                ? $oldVm->features
+                : (json_decode($oldVm->features ?? '{}', true) ?? []);
+
+            $flagged = !empty($oldFeatures['migrated_out_at']);
+
+            Log::info(__METHOD__ . self::logTag() . ' | Old VM id=' . $oldVm->id . ' uuid=' . $oldVm->uuid . ' status='
+                . $oldVm->status . ' migrated_out_at=' . ($oldFeatures['migrated_out_at'] ?? 'none'));
+
+            if (!$flagged || $oldVm->status !== 'migrated') {
+                Log::warning(__METHOD__ . self::logTag() . ' | Old VM id=' . $oldVm->id . ' lost its migrated flag (status='
+                    . $oldVm->status . ', migrated_out_at=' . ($oldFeatures['migrated_out_at'] ?? 'none') . '), setting it again.');
+
+                $oldVm->updateQuietly([
+                    'status'   => 'migrated',
+                    'features' => array_merge($oldFeatures, [
+                        'migrated_out_at'                  => $oldFeatures['migrated_out_at'] ?? ($vm->created_at ?? now())->toIso8601String(),
+                        'migrated_to_virtual_machine_uuid' => $vm->uuid,
+                        'migrated_out_migration_uuid'      => $migration->uuid,
+                    ]),
+                ]);
+            }
+        }
+
         $this->updateStep($migration, 'starting-vm', 100, 'VM started — migration complete');
 
         Log::info(__METHOD__ . self::logTag() . ' | Start action dispatched for cloned VM id=' . $vm->id . ' uuid=' . $vm->uuid);
