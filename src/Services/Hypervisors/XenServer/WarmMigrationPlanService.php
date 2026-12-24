@@ -396,6 +396,13 @@ class WarmMigrationPlanService
         self::assertCloudNodeScope($migration);
     }
 
+    /** Operator role + cloud node scope for one compute member (a host that is about to be evacuated). */
+    public static function authorizeComputeMember(ComputeMembers $member): void
+    {
+        self::assertOperator();
+        self::assertCloudNodeScope(null, null, $member);
+    }
+
     /** Operator role + cloud node scope for a migration that is about to be planned. */
     public static function authorizePlan(VirtualMachines $vm, ComputeMembers $target): void
     {
@@ -450,11 +457,16 @@ class WarmMigrationPlanService
 
         $source = self::findComputeMember($input['source_compute_member_id']);
 
+        self::authorizeComputeMember($source);
+
         foreach ($input['assignments'] as $row) {
             $vm = self::findVm($row['vm_id']);
 
+            // Scope first, then compare: a VM of another cloud node must not tell the caller anything about itself.
+            self::assertCloudNodeScope(null, $vm, $source);
+
             if ((int) $vm->iaas_compute_member_id !== (int) $source->id) {
-                throw new \InvalidArgumentException('VM ' . $vm->name . ' is not on ' . $source->name . '.');
+                throw new \InvalidArgumentException('VM ' . $row['vm_id'] . ' is not on this host.');
             }
         }
     }

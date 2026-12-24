@@ -62,13 +62,12 @@ class EvacuationPlacementService
         $strategy   = self::strategy($options);
         $reservePct = self::reservePct($options);
 
+        // Operator + cloud node gate on the host itself, before anything is read, also when it has no VM. The
+        // candidates are in the same cloud node, so this covers them too.
+        WarmMigrationPlanService::authorizeComputeMember($source);
+
         // The control domain (dom0) is the host itself: it cannot be migrated and is not part of the plan.
         [$vms, $excluded] = self::vmsOf($source);
-
-        // Same operator + cloud node gate as the warm migration routes (the candidates are in the source cloud node).
-        if ($vms->isNotEmpty()) {
-            WarmMigrationPlanService::authorizePlan($vms->first(), $source);
-        }
 
         $ledger = self::buildLedger($source, $options['target_ids'] ?? [], $reservePct);
 
@@ -258,6 +257,10 @@ class EvacuationPlacementService
                     throw new \InvalidArgumentException(!$vm ? 'VM not found.' : 'Target compute member not found.');
                 }
 
+                // Operator + cloud node gate first, before names or any other detail of the records are put in the
+                // answer. A failure is not a row problem: it stops the whole call.
+                WarmMigrationPlanService::authorizePlan($vm, $target);
+
                 $row['vm']     = ['id' => $vm->uuid, 'name' => $vm->name];
                 $row['target'] = ['id' => $target->uuid, 'name' => $target->name];
 
@@ -268,10 +271,6 @@ class EvacuationPlacementService
                 if ((int) $target->id === (int) $vm->iaas_compute_member_id) {
                     throw new \InvalidArgumentException('The VM is already on this host.');
                 }
-
-                // Operator + cloud node gate for every pair (vm's host and the target host). An authorisation
-                // failure is not a row problem: it stops the whole call.
-                WarmMigrationPlanService::authorizePlan($vm, $target);
 
                 $resolved[] = ['vm' => $vm, 'target' => $target, 'index' => count($rows)];
             } catch (\NextDeveloper\Commons\Exceptions\NotAllowedException $e) {
