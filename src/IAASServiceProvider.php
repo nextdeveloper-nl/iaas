@@ -132,6 +132,7 @@ class IAASServiceProvider extends AbstractServiceProvider {
                 \NextDeveloper\IAAS\Console\Commands\MigrateLocalVirtualMachine::class,
                 \NextDeveloper\IAAS\Console\Commands\MigrateLocalVirtualMachineWarm::class,
                 \NextDeveloper\IAAS\Console\Commands\EvacuateComputeMember::class,
+                \NextDeveloper\IAAS\Console\Commands\EvacuatePlanComputeMember::class,
                 \NextDeveloper\IAAS\Console\Commands\UpdateConfigurationIso::class,
                 \NextDeveloper\IAAS\Console\Commands\SyncServiceRolesCatalog::class,
                 \NextDeveloper\IAAS\Console\Commands\DetectIpCollisions::class,

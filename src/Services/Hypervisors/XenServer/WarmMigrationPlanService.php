@@ -5,6 +5,7 @@ namespace NextDeveloper\IAAS\Services\Hypervisors\XenServer;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 use NextDeveloper\Commons\Exceptions\NotAllowedException;
+use NextDeveloper\Commons\Database\GlobalScopes\LimitScope;
 use NextDeveloper\IAAS\Actions\VirtualMachineMigrations\WarmCutover;
 use NextDeveloper\IAAS\Actions\VirtualMachineMigrations\WarmPreSeed;
 use NextDeveloper\IAAS\Database\Models\ComputeMembers;
@@ -13,6 +14,7 @@ use NextDeveloper\IAAS\Database\Models\StorageVolumes;
 use NextDeveloper\IAAS\Database\Models\VirtualDiskImages;
 use NextDeveloper\IAAS\Database\Models\VirtualMachineMigrations;
 use NextDeveloper\IAAS\Database\Models\VirtualMachines;
+use NextDeveloper\IAAS\Services\Hypervisors\EvacuationPlacementService;
 use NextDeveloper\IAAS\Services\Hypervisors\EvacuationService;
 use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
 use NextDeveloper\IAM\Helpers\UserHelper;
@@ -44,6 +46,30 @@ class WarmMigrationPlanService
     public const DEFAULT_ROUNDS = 2;
 
     public const MAX_ROUNDS = 20;
+
+    /**
+     * True only inside asConsole(). The role and cloud node gates are for API callers; an artisan command runs as the
+     * system user, which holds no operator role, and whoever can run artisan on the server is trusted already
+     * (the other leo:migrate-* commands call EvacuationService directly and skip these gates the same way).
+     */
+    private static bool $consoleTrusted = false;
+
+    /** Runs the callback with the operator / cloud node gates off. Refused outside the console. */
+    public static function asConsole(callable $callback): mixed
+    {
+        if (!app()->runningInConsole()) {
+            throw new NotAllowedException('asConsole() can only be used from the console.');
+        }
+
+        $previous              = self::$consoleTrusted;
+        self::$consoleTrusted = true;
+
+        try {
+            return $callback();
+        } finally {
+            self::$consoleTrusted = $previous;
+        }
+    }
 
     // ─────────────────────────────────────────────────────────────────────────
     // PLAN
@@ -135,6 +161,47 @@ class WarmMigrationPlanService
         $migration->updateQuietly(['options' => json_encode($options)]);
 
         return $migration->fresh();
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // EVACUATION (a whole host)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /** Read only plan for emptying a host; see EvacuationPlacementService::plan(). */
+    public static function evacuationPlan(array $input): array
+    {
+        self::assertOperator();
+
+        $source = self::findComputeMember($input['source_compute_member_id']);
+
+        return EvacuationPlacementService::plan($source, [
+            'strategy'        => $input['strategy'] ?? null,
+            'target_ids'      => $input['target_compute_member_ids'] ?? [],
+            'ram_reserve_pct' => $input['ram_reserve_pct'] ?? null,
+            'max_vms_per_host' => $input['max_vms_per_host'] ?? null,
+        ]);
+    }
+
+    /** Dry run of evacuationApprove(): checks an edited plan, saves nothing; see EvacuationPlacementService::validate(). */
+    public static function evacuationValidate(array $input): array
+    {
+        self::assertOperator();
+        self::assertPlanOnHost($input);
+
+        return EvacuationPlacementService::validate($input['assignments'], array_intersect_key($input, array_flip(['ram_reserve_pct'])));
+    }
+
+    /** Saves the approved plan as pending warm migrations; see EvacuationPlacementService::approve(). */
+    public static function evacuationApprove(array $input): array
+    {
+        self::assertOperator();
+
+        self::assertPlanOnHost($input);
+
+        return EvacuationPlacementService::approve($input['assignments'], array_intersect_key(
+            $input,
+            array_flip(['ram_reserve_pct', 'rounds', 'cutover_at'])
+        ));
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -371,9 +438,34 @@ class WarmMigrationPlanService
         return UserHelper::withRolesCheckBypassed(fn () => EvacuationService::approvePlan($plan));
     }
 
+    /**
+     * Used by the compute member routes: every VM of the plan has to be on that host, so a plan made for one host
+     * cannot be used to move VMs of another.
+     */
+    private static function assertPlanOnHost(array $input): void
+    {
+        if (empty($input['source_compute_member_id'])) {
+            return;
+        }
+
+        $source = self::findComputeMember($input['source_compute_member_id']);
+
+        foreach ($input['assignments'] as $row) {
+            $vm = self::findVm($row['vm_id']);
+
+            if ((int) $vm->iaas_compute_member_id !== (int) $source->id) {
+                throw new \InvalidArgumentException('VM ' . $vm->name . ' is not on ' . $source->name . '.');
+            }
+        }
+    }
+
     /** Only operators move VMs between hosts (same roles that may discover hosts). */
     private static function assertOperator(): void
     {
+        if (self::$consoleTrusted) {
+            return;
+        }
+
         if (!UserHelper::hasRole('datacenter-admin') && !UserHelper::hasRole('cloud-node-admin')) {
             throw new NotAllowedException('You are not allowed to migrate virtual machines.');
         }
@@ -390,7 +482,7 @@ class WarmMigrationPlanService
         ?VirtualMachines $vm = null,
         ?ComputeMembers $target = null
     ): void {
-        if (UserHelper::hasRole('system-admin')) {
+        if (self::$consoleTrusted || UserHelper::hasRole('system-admin')) {
             return;
         }
 
@@ -484,6 +576,7 @@ class WarmMigrationPlanService
     public static function localDiskStorageOptions(VirtualMachines $vm): array
     {
         $disks = VirtualDiskImages::withoutGlobalScope(AuthorizationScope::class)
+            ->withoutGlobalScope(LimitScope::class)
             ->where('iaas_virtual_machine_id', $vm->id)
             ->where('is_cdrom', false)
             ->whereNull('deleted_at')

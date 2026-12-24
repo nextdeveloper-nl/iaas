@@ -509,6 +509,75 @@ class VirtualMachineMigrationsController extends AbstractController
     }
 
     /**
+     * POST /iaas/virtual-machine-migrations/warm/evacuation-plan
+     *
+     * Finds a plan to empty one compute member over the other hosts of its cloud node. Read only: nothing is saved,
+     * the admin reviews / edits the result and sends it to /warm/evacuation-approve.
+     *
+     * Body params:
+     *   source_compute_member_id  string   required  UUID of the host to evacuate
+     *   strategy                  string   optional  spread (default) or pack
+     *   target_compute_member_ids array    optional  only use these hosts as targets
+     *   ram_reserve_pct           integer  optional  percent of RAM kept free on every target, default 10
+     *   max_vms_per_host          integer  optional  hard cap of VMs per target (default: soft even share for spread)
+     */
+    public function warmEvacuationPlan(Request $request)
+    {
+        $input = $request->validate([
+            'source_compute_member_id'    => 'required|string',
+            'strategy'                    => 'sometimes|string|in:spread,pack',
+            'target_compute_member_ids'   => 'sometimes|array',
+            'target_compute_member_ids.*' => 'string',
+            'ram_reserve_pct'             => 'sometimes|integer|min:0|max:50',
+            'max_vms_per_host'            => 'sometimes|integer|min:1',
+        ]);
+
+        return response()->json(WarmMigrationPlanService::evacuationPlan($input));
+    }
+
+    /**
+     * POST /iaas/virtual-machine-migrations/warm/evacuation-validate
+     *
+     * Dry run of /warm/evacuation-approve for an edited plan. Nothing is saved. Same body as the approve route
+     * (assignments, optional ram_reserve_pct); answers per row and with the hosts after the plan.
+     */
+    public function warmEvacuationValidate(Request $request)
+    {
+        $input = $request->validate([
+            'assignments'                            => 'required|array|min:1',
+            'assignments.*.vm_id'                    => 'required|string',
+            'assignments.*.target_compute_member_id' => 'required|string',
+            'ram_reserve_pct'                        => 'sometimes|integer|min:0|max:50',
+        ]);
+
+        return response()->json(WarmMigrationPlanService::evacuationValidate($input));
+    }
+
+    /**
+     * POST /iaas/virtual-machine-migrations/warm/evacuation-approve
+     *
+     * Saves the approved (possibly edited) plan as pending warm migrations. Nothing is copied yet; start each one
+     * with /warm/start. Only vm_id and target_compute_member_id of each row are read; the mappings are computed again.
+     *
+     * Body params:
+     *   assignments                            array    required  rows of {vm_id, target_compute_member_id}
+     *   ram_reserve_pct, rounds, cutover_at    optional  same meaning as in the plan / warm approve
+     */
+    public function warmEvacuationApprove(Request $request)
+    {
+        $input = $request->validate([
+            'assignments'                            => 'required|array|min:1',
+            'assignments.*.vm_id'                    => 'required|string',
+            'assignments.*.target_compute_member_id' => 'required|string',
+            'ram_reserve_pct'                        => 'sometimes|integer|min:0|max:50',
+            'rounds'                                 => 'sometimes|integer|min:0|max:' . WarmMigrationPlanService::MAX_ROUNDS,
+            'cutover_at'                             => 'sometimes|nullable|date',
+        ]);
+
+        return response()->json(WarmMigrationPlanService::evacuationApprove($input));
+    }
+
+    /**
      * POST /iaas/virtual-machine-migrations/{ref}/warm/start
      *
      * Phase 1: seed copy and delta rounds while the VM keeps running. Returns the action id.

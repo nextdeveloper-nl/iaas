@@ -12,6 +12,7 @@ use NextDeveloper\IAAS\Http\Controllers\AbstractController;
 use NextDeveloper\IAAS\Http\Requests\ComputeMembers\ComputeMembersCreateRequest;
 use NextDeveloper\IAAS\Http\Requests\ComputeMembers\ComputeMembersUpdateRequest;
 use NextDeveloper\IAAS\Services\ComputeMembersService;
+use NextDeveloper\IAAS\Services\Hypervisors\XenServer\WarmMigrationPlanService;
 
 class ComputeMembersController extends AbstractController
 {
@@ -80,6 +81,84 @@ class ComputeMembersController extends AbstractController
         $model = ComputeMembersService::getByRef($ref);
 
         return ResponsableFactory::makeResponse($this, $model);
+    }
+
+    /**
+     * POST /iaas/compute-members/{ref}/evacuation-plan
+     *
+     * Finds a plan to empty this host over the other hosts of its cloud node. Read only: nothing is saved. The admin
+     * reviews / edits the result and sends it to /evacuation-approve.
+     *
+     * Body params (all optional):
+     *   strategy                   string   spread (default) or pack
+     *   target_compute_member_ids  array    only use these hosts as targets
+     *   ram_reserve_pct            integer  percent of RAM kept free on every target, default 10
+     *   max_vms_per_host           integer  hard cap of VMs per target (default: soft even share for spread)
+     */
+    public function evacuationPlan($ref, Request $request)
+    {
+        $input = $request->validate([
+            'strategy'                    => 'sometimes|string|in:spread,pack',
+            'target_compute_member_ids'   => 'sometimes|array',
+            'target_compute_member_ids.*' => 'string',
+            'ram_reserve_pct'             => 'sometimes|integer|min:0|max:50',
+            'max_vms_per_host'            => 'sometimes|integer|min:1',
+        ]);
+
+        $input['source_compute_member_id'] = ComputeMembersService::getByRef($ref)->uuid;
+
+        return response()->json(WarmMigrationPlanService::evacuationPlan($input));
+    }
+
+    /**
+     * POST /iaas/compute-members/{ref}/evacuation-validate
+     *
+     * Dry run of /evacuation-approve for a plan the admin edited (VM moved to another host, VM removed). Nothing is
+     * saved. Answers per row (ok, problems, storage / network mapping) and the hosts as they would be after the plan.
+     *
+     * Body params:
+     *   assignments      array    required  rows of {vm_id, target_compute_member_id}
+     *   ram_reserve_pct  integer  optional
+     */
+    public function evacuationValidate($ref, Request $request)
+    {
+        $input = $request->validate([
+            'assignments'                            => 'required|array|min:1',
+            'assignments.*.vm_id'                    => 'required|string',
+            'assignments.*.target_compute_member_id' => 'required|string',
+            'ram_reserve_pct'                        => 'sometimes|integer|min:0|max:50',
+        ]);
+
+        $input['source_compute_member_id'] = ComputeMembersService::getByRef($ref)->uuid;
+
+        return response()->json(WarmMigrationPlanService::evacuationValidate($input));
+    }
+
+    /**
+     * POST /iaas/compute-members/{ref}/evacuation-approve
+     *
+     * Saves the approved (possibly edited) plan as pending warm migrations. Nothing is copied or started; start each
+     * migration with /iaas/virtual-machine-migrations/{id}/warm/start. Only vm_id and target_compute_member_id of each
+     * row are read, the mappings are computed again. Every VM must be on this host.
+     *
+     * Body params:
+     *   assignments                            array    required  rows of {vm_id, target_compute_member_id}
+     *   ram_reserve_pct, rounds, cutover_at    optional
+     */
+    public function evacuationApprove($ref, Request $request)
+    {
+        $input = $request->validate([
+            'assignments'                            => 'required|array|min:1',
+            'assignments.*.vm_id'                    => 'required|string',
+            'assignments.*.target_compute_member_id' => 'required|string',
+            'ram_reserve_pct'                        => 'sometimes|integer|min:0|max:50',
+            'rounds'                                 => 'sometimes|integer|min:0|max:' . WarmMigrationPlanService::MAX_ROUNDS,
+            'cutover_at'                             => 'sometimes|nullable|date',
+        ]);
+
+        $input['source_compute_member_id'] = ComputeMembersService::getByRef($ref)->uuid;
+
+        return response()->json(WarmMigrationPlanService::evacuationApprove($input));
     }
 
     /**

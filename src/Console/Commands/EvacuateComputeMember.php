@@ -3,6 +3,7 @@
 namespace NextDeveloper\IAAS\Console\Commands;
 
 use Illuminate\Console\Command;
+use NextDeveloper\Commons\Database\GlobalScopes\LimitScope;
 use NextDeveloper\IAAS\Database\Models\ComputeMembers;
 use NextDeveloper\IAAS\Database\Models\StorageVolumes;
 use NextDeveloper\IAAS\Database\Models\VirtualDiskImages;
@@ -62,6 +63,7 @@ class EvacuateComputeMember extends Command
         }
 
         $vms = VirtualMachines::withoutGlobalScope(AuthorizationScope::class)
+            ->withoutGlobalScope(LimitScope::class)
             ->where('iaas_compute_member_id', $source->id)
             ->whereNull('deleted_at')
             ->orderBy('id')
@@ -160,6 +162,7 @@ class EvacuateComputeMember extends Command
     private function getDisks(VirtualMachines $vm)
     {
         return VirtualDiskImages::withoutGlobalScope(AuthorizationScope::class)
+            ->withoutGlobalScope(LimitScope::class)
             ->where('iaas_virtual_machine_id', $vm->id)
             ->where('is_cdrom', false)
             ->whereNull('deleted_at')

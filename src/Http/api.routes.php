@@ -512,6 +512,11 @@ Route::prefix('iaas')->group(
                 Route::post('/', 'ComputeMembers\ComputeMembersController@store');
                 Route::post('/{iaas_compute_members}/do/{action}', 'ComputeMembers\ComputeMembersController@doAction');
 
+                // Evacuation of this host: find a plan (read only), then approve the edited plan (pending warm migrations only)
+                Route::post('/{iaas_compute_members}/evacuation-plan', 'ComputeMembers\ComputeMembersController@evacuationPlan');
+                Route::post('/{iaas_compute_members}/evacuation-validate', 'ComputeMembers\ComputeMembersController@evacuationValidate');
+                Route::post('/{iaas_compute_members}/evacuation-approve', 'ComputeMembers\ComputeMembersController@evacuationApprove');
+
                 Route::patch('/{iaas_compute_members}', 'ComputeMembers\ComputeMembersController@update');
                 Route::delete('/{iaas_compute_members}', 'ComputeMembers\ComputeMembersController@destroy');
             }
@@ -2139,6 +2144,10 @@ Route::prefix('iaas')->group(
                 // ── Warm migration: plan, schedule, trigger (the work runs in queued actions) ─────
                 Route::post('/warm/propose', 'VirtualMachineMigrations\VirtualMachineMigrationsController@warmPropose');
                 Route::post('/warm/approve', 'VirtualMachineMigrations\VirtualMachineMigrationsController@warmApprove');
+                // Evacuation: find a plan for a whole host (read only), then approve the edited plan (pending records only)
+                Route::post('/warm/evacuation-plan', 'VirtualMachineMigrations\VirtualMachineMigrationsController@warmEvacuationPlan');
+                Route::post('/warm/evacuation-validate', 'VirtualMachineMigrations\VirtualMachineMigrationsController@warmEvacuationValidate');
+                Route::post('/warm/evacuation-approve', 'VirtualMachineMigrations\VirtualMachineMigrationsController@warmEvacuationApprove');
                 Route::post('/{iaas_virtual_machine_migrations}/warm/start',      'VirtualMachineMigrations\VirtualMachineMigrationsController@warmStart');
                 Route::post('/{iaas_virtual_machine_migrations}/warm/cutover',    'VirtualMachineMigrations\VirtualMachineMigrationsController@warmCutover');
                 Route::post('/{iaas_virtual_machine_migrations}/warm/reschedule', 'VirtualMachineMigrations\VirtualMachineMigrationsController@warmReschedule');

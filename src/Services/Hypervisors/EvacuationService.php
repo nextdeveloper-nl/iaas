@@ -2,6 +2,7 @@
 
 namespace NextDeveloper\IAAS\Services\Hypervisors;
 
+use NextDeveloper\Commons\Database\GlobalScopes\LimitScope;
 use NextDeveloper\IAAS\Database\Models\ComputeMembers;
 use NextDeveloper\IAAS\Database\Models\ComputeMemberNetworkInterfaces;
 use NextDeveloper\IAAS\Database\Models\ComputeMemberStorageVolumes;
@@ -45,6 +46,11 @@ class EvacuationService
      *   'target_storage_volume_uuid' => string    — put EVERY disk on this specific storage volume (SR) of the
      *                                               target host instead of matching by type. Must be one of the
      *                                               volumes attached to the target compute member.
+     *   'reserved'               => array         — capacity already promised to other VMs of the same evacuation run
+     *                                               (EvacuationPlacementService): ['ram_gb' => float,
+     *                                               'hdd_gb' => [ storage_volume_id => gb ]]. It is subtracted from the
+     *                                               target's free RAM and from the free space of each SR, so several
+     *                                               VMs planned for one host cannot all count the same free space.
      */
     public static function proposePlan(VirtualMachines $vm, ComputeMembers $target, array $options = []): array
     {
@@ -58,6 +64,7 @@ class EvacuationService
 
         // ── Disks attached to the VM (CDROMs excluded) ────────────────────────
         $disks = VirtualDiskImages::withoutGlobalScope(AuthorizationScope::class)
+            ->withoutGlobalScope(LimitScope::class)
             ->where('iaas_virtual_machine_id', $vm->id)
             ->where('is_cdrom', false)
             ->whereNull('deleted_at')
@@ -65,12 +72,14 @@ class EvacuationService
 
         // ── NICs attached to the VM ───────────────────────────────────────────
         $nics = VirtualNetworkCards::withoutGlobalScope(AuthorizationScope::class)
+            ->withoutGlobalScope(LimitScope::class)
             ->where('iaas_virtual_machine_id', $vm->id)
             ->whereNull('deleted_at')
             ->get();
 
         // ── Storage volumes available on the target ───────────────────────────
         $targetCmVolumes = ComputeMemberStorageVolumes::withoutGlobalScope(AuthorizationScope::class)
+            ->withoutGlobalScope(LimitScope::class)
             ->where('iaas_compute_member_id', $target->id)
             ->whereNull('deleted_at')
             ->get();
@@ -78,6 +87,7 @@ class EvacuationService
         $targetVolumeIds = $targetCmVolumes->pluck('iaas_storage_volume_id');
 
         $targetVolumes = StorageVolumes::withoutGlobalScope(AuthorizationScope::class)
+            ->withoutGlobalScope(LimitScope::class)
             ->whereIn('id', $targetVolumeIds)
             ->where('is_storage', true)
             ->whereNull('deleted_at')
@@ -88,6 +98,7 @@ class EvacuationService
         $targetCloudNodeId = $targetCloudNode?->id;
 
         $targetNetworks = Networks::withoutGlobalScope(AuthorizationScope::class)
+            ->withoutGlobalScope(LimitScope::class)
             ->where('iaas_cloud_node_id', $targetCloudNodeId)
             ->whereNull('deleted_at')
             ->get();
@@ -95,7 +106,14 @@ class EvacuationService
         // ── RAM feasibility check ─────────────────────────────────────────────
         // VirtualMachines->ram is in MB; ComputeMembers->free_ram / total_ram are in GB.
         $vmRamGb        = $vm->ram / 1024;
-        $targetFreeRamGb = $target->free_ram;
+        // 'reserved' (optional) = capacity the planner already gave to other VMs of this run.
+        $reserved        = $options['reserved'] ?? [];
+        $targetFreeRamGb = $target->free_ram !== null
+            ? $target->free_ram - (float) ($reserved['ram_gb'] ?? 0)
+            : null;
+
+        // Free space of a target SR after the reservations (GB).
+        $freeHdd = fn($v) => $v->free_hdd - (float) ($reserved['hdd_gb'][$v->id] ?? 0);
 
         if ($targetFreeRamGb !== null && $vmRamGb > $targetFreeRamGb) {
             $isFeasible = false;
@@ -158,18 +176,18 @@ class EvacuationService
             // Match by effective type + enough free space
             $matched = $targetVolumes
                 ->filter(fn($v) => $v->disk_physical_type === $effectiveType
-                    && $v->free_hdd >= $diskSizeGb)
+                    && $freeHdd($v) >= $diskSizeGb)
                 ->first();
 
             // The explicitly chosen SR replaces the type matching; it still needs room for the disk.
             if ($forcedVolume) {
-                $matched = $forcedVolume->free_hdd >= $diskSizeGb ? $forcedVolume : null;
+                $matched = $freeHdd($forcedVolume) >= $diskSizeGb ? $forcedVolume : null;
             }
 
             // Fallback to any volume with enough space only when no explicit type was requested.
             if (!$matched && !$typeForced && !$forcedVolume) {
                 $matched = $targetVolumes
-                    ->filter(fn($v) => $v->free_hdd >= $diskSizeGb)
+                    ->filter(fn($v) => $freeHdd($v) >= $diskSizeGb)
                     ->first();
             }
 
@@ -213,11 +231,13 @@ class EvacuationService
 
         // ── Pre-load source and target CMNIs for VLAN-based network matching ─────
         $sourceCmnis = ComputeMemberNetworkInterfaces::withoutGlobalScope(AuthorizationScope::class)
+            ->withoutGlobalScope(LimitScope::class)
             ->where('iaas_compute_member_id', $source->id)
             ->whereNull('deleted_at')
             ->get();
 
         $targetCmnis = ComputeMemberNetworkInterfaces::withoutGlobalScope(AuthorizationScope::class)
+            ->withoutGlobalScope(LimitScope::class)
             ->where('iaas_compute_member_id', $target->id)
             ->whereNull('deleted_at')
             ->get();
