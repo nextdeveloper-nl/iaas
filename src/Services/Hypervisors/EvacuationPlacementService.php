@@ -8,10 +8,12 @@ use NextDeveloper\IAAS\Database\Models\ComputeMemberStorageVolumes;
 use NextDeveloper\IAAS\Database\Models\ComputePools;
 use NextDeveloper\IAAS\Database\Models\StorageVolumes;
 use NextDeveloper\IAAS\Database\Models\VirtualDiskImages;
+use NextDeveloper\IAAS\Database\Models\VirtualMachineMigrations;
 use NextDeveloper\IAAS\Database\Models\VirtualMachines;
 use NextDeveloper\IAAS\Services\ComputeMembersService;
 use NextDeveloper\IAAS\Services\Hypervisors\XenServer\WarmMigrationPlanService;
 use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Decides which VM of an evacuated compute member goes to which other compute member.
@@ -266,6 +268,10 @@ class EvacuationPlacementService
 
                 if (self::isControlDomain($vm)) {
                     throw new \InvalidArgumentException('This is the control domain of its host and cannot be migrated.');
+                }
+
+                if (self::isMigratedOut($vm)) {
+                    throw new \InvalidArgumentException('This VM was already migrated away; this is only its old record.');
                 }
 
                 if ((int) $target->id === (int) $vm->iaas_compute_member_id) {
@@ -559,7 +565,13 @@ class EvacuationPlacementService
         ])->values()->all();
     }
 
-    /** @return array [VMs to plan, rows of the VMs left out and why] */
+    /**
+     * @return array [VMs to plan, rows of the VMs left out and why]
+     *
+     * Left out: the control domain (it is the host), VMs that were already migrated away (the migration keeps the old
+     * VM record on the source host with status "migrated", it is no longer the live VM) and VMs that already have an
+     * unfinished migration (approving them again would be refused anyway, and they would count twice on the targets).
+     */
     private static function vmsOf(ComputeMembers $source): array
     {
         $all = VirtualMachines::withoutGlobalScope(AuthorizationScope::class)
@@ -569,11 +581,49 @@ class EvacuationPlacementService
             ->orderBy('id')
             ->get();
 
-        $excluded = $all->filter(fn ($vm) => self::isControlDomain($vm))
-            ->map(fn ($vm) => ['id' => $vm->uuid, 'name' => $vm->name, 'reason' => 'control domain of the host, not a guest'])
-            ->values()->all();
+        // vm id => migration uuid, for the VMs that have a migration that is neither finished nor failed.
+        $active = [];
 
-        return [$all->reject(fn ($vm) => self::isControlDomain($vm))->values(), $excluded];
+        if ($all->isNotEmpty() && Schema::hasTable((new VirtualMachineMigrations())->getTable())) {
+            $active = VirtualMachineMigrations::withoutGlobalScope(AuthorizationScope::class)
+                ->withoutGlobalScope(LimitScope::class)
+                ->whereIn('iaas_virtual_machine_id', $all->pluck('id'))
+                ->whereNotIn('status', ['completed', 'failed', 'cancelled'])
+                ->whereNull('deleted_at')
+                ->pluck('uuid', 'iaas_virtual_machine_id')
+                ->all();
+        }
+
+        $excluded = [];
+        $planned  = collect();
+
+        foreach ($all as $vm) {
+            $reason = null;
+
+            if (self::isControlDomain($vm)) {
+                $reason = 'control domain of the host, not a guest';
+            } elseif (self::isMigratedOut($vm)) {
+                $reason = 'already migrated away; this is only the old record';
+            } elseif (isset($active[$vm->id])) {
+                $reason = 'already has an unfinished migration (' . $active[$vm->id] . ')';
+            }
+
+            if ($reason) {
+                $excluded[] = ['id' => $vm->uuid, 'name' => $vm->name, 'reason' => $reason];
+            } else {
+                $planned->push($vm);
+            }
+        }
+
+        return [$planned, $excluded];
+    }
+
+    /** The migration flags the old VM record: status "migrated" and features.migrated_out_at. */
+    private static function isMigratedOut(VirtualMachines $vm): bool
+    {
+        $features = is_array($vm->features) ? $vm->features : (json_decode($vm->features ?? '{}', true) ?? []);
+
+        return $vm->status === 'migrated' || !empty($features['migrated_out_at']);
     }
 
     private static function isControlDomain(VirtualMachines $vm): bool
