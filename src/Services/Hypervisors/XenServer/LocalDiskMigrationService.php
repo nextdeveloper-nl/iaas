@@ -1661,9 +1661,17 @@ class LocalDiskMigrationService implements MigrationInterface
 
         VirtualMachinesXenService::remountConfigurationIso($vm);
 
-        Log::info(__METHOD__ . self::logTag() . ' | Configuration ISO inserted, dispatching the Start action');
+        Log::info(__METHOD__ . self::logTag() . ' | Configuration ISO inserted, running the Start action');
 
-        dispatch(new \NextDeveloper\IAAS\Actions\VirtualMachines\Start($vm));
+        // The Start action refuses a locked VM, and the VM is locked again right below. It used to be dispatched to
+        // the queue, so by the time a worker picked it up the lock was already back and Start answered "Virtual
+        // machine is locked" (the VM never booted). Run it here, while the VM is still unlocked.
+        (new \NextDeveloper\IAAS\Actions\VirtualMachines\Start($vm))->handle();
+
+        $vm = $vm->fresh();
+
+        Log::info(__METHOD__ . self::logTag() . ' | Start action finished, VM status=' . $vm->status
+            . ' power-state=' . ($vm->hypervisor_data['power-state'] ?? 'n/a'));
 
         $vm->updateQuietly(['is_locked' => true]);
 
