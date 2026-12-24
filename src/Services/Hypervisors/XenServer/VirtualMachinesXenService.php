@@ -19,6 +19,8 @@ use NextDeveloper\IAAS\Database\Models\VirtualMachines;
 use NextDeveloper\IAAS\Database\Models\VirtualNetworkCards;
 use NextDeveloper\IAAS\Exceptions\CannotConnectWithSshException;
 use NextDeveloper\IAAS\Services\GatewayConfigurationService;
+use NextDeveloper\IAAS\Actions\Repositories\SynchronizeIsos;
+use NextDeveloper\IAM\Helpers\UserHelper;
 use NextDeveloper\IAAS\Services\RepositoriesService;
 use NextDeveloper\IAAS\Jobs\VirtualMachines\GenerateCloudInitImage;
 use NextDeveloper\IAAS\Services\RepositoryImagesService;
@@ -589,6 +591,25 @@ class VirtualMachinesXenService extends AbstractXenService
     public static function remountConfigurationIso(VirtualMachines $vm): bool
     {
         $image = RepositoryImagesService::getCloudInitImage($vm);
+
+        if (!$image) {
+            //  updateConfigurationIso() only QUEUES the repository image sync (SynchronizeIsos) when the VM has no
+            //  image row yet, which is always the case for a VM that was just created (e.g. by a migration). The
+            //  file is already on the repository, so register it right now instead of waiting for the queue.
+            //  The action constructor switches the current user to admin, so the VM owner is put back afterwards.
+            $repository = RepositoriesService::getDefaultRepositoryOfVirtualMachine($vm);
+
+            if ($repository) {
+                try {
+                    (new SynchronizeIsos($repository, ['filename' => 'config-' . $vm->uuid . '.iso']))->handle();
+                } finally {
+                    UserHelper::setUserById($vm->iam_user_id);
+                    UserHelper::setCurrentAccountById($vm->iam_account_id);
+                }
+
+                $image = RepositoryImagesService::getCloudInitImage($vm);
+            }
+        }
 
         if (!$image) {
             throw new \Exception('Configuration ISO config-' . $vm->uuid . '.iso was not found in the repository, so I cannot insert it.');
