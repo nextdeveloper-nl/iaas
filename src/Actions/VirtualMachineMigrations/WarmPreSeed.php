@@ -2,6 +2,7 @@
 
 namespace NextDeveloper\IAAS\Actions\VirtualMachineMigrations;
 
+use NextDeveloper\IAM\Helpers\UserHelper;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 use NextDeveloper\Commons\Actions\AbstractAction;
@@ -45,7 +46,10 @@ class WarmPreSeed extends AbstractAction
         LocalDiskMigrationService::tagLogs($this->model->uuid);
 
         try {
-            $this->process();
+            //  The operator role was checked when the API call was accepted (WarmMigrationPlanService::assertOperator).
+            //  The migration writes VM, disk and NIC rows for the target host, which operator roles are not granted
+            //  ("You are not allowed to save this record" in the sync step), so the role check is bypassed for this job.
+            UserHelper::withRolesCheckBypassed(fn () => $this->process());
         } finally {
             LocalDiskMigrationService::tagLogs(null);
         }
