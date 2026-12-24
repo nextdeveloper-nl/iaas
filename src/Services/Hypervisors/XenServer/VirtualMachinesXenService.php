@@ -599,6 +599,9 @@ class VirtualMachinesXenService extends AbstractXenService
             //  The action constructor switches the current user to admin, so the VM owner is put back afterwards.
             $repository = RepositoriesService::getDefaultRepositoryOfVirtualMachine($vm);
 
+            Log::info('[VirtualMachinesXenService@remountConfigurationIso] No repository image row for config-' . $vm->uuid
+                . '.iso yet, syncing it from repository ' . ($repository?->name ?? 'n/a') . ' now');
+
             if ($repository) {
                 try {
                     (new SynchronizeIsos($repository, ['filename' => 'config-' . $vm->uuid . '.iso']))->handle();
@@ -617,6 +620,9 @@ class VirtualMachinesXenService extends AbstractXenService
 
         $vm = $vm->fresh();
 
+        Log::info('[VirtualMachinesXenService@remountConfigurationIso] Ejecting the CD of VM ' . $vm->uuid
+            . ' and inserting ' . $image->filename . ' (repository image id=' . $image->id . ')');
+
         //  vm-cd-insert needs an empty drive. unmountCD() returns false when the CD is still
         //  attached after the eject (e.g. the guest locked the tray), so stop in that case.
         if (!self::unmountCD($vm)) {
@@ -626,6 +632,8 @@ class VirtualMachinesXenService extends AbstractXenService
         if (!self::mountCD($vm->fresh(), $image, true)) {
             throw new \Exception('Could not insert configuration ISO ' . $image->filename . ' into the CD drive of VM ' . $vm->uuid . '.');
         }
+
+        Log::info('[VirtualMachinesXenService@remountConfigurationIso] ' . $image->filename . ' inserted into VM ' . $vm->uuid);
 
         return true;
     }

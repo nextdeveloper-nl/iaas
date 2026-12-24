@@ -1615,6 +1615,10 @@ class LocalDiskMigrationService implements MigrationInterface
 
         $vm->updateQuietly(['is_locked' => false]);
 
+        // Progress of this step goes to the log one line at a time, so a failure shows how far it got.
+        Log::info(__METHOD__ . self::logTag() . ' | Start step for VM id=' . $vm->id . ' uuid=' . $vm->uuid
+            . ' hypervisor_uuid=' . $vm->hypervisor_uuid . ' target compute member id=' . $vm->iaas_compute_member_id);
+
         // The imported VM still has the OLD VM's config ISO inserted in its CD drive (old uuid in agent.yaml), and
         // Start leaves the drive alone. Rebuild this VM's own config ISO and re-insert it, exactly like
         // `leo:update-configuration-iso <vm uuid>` does, so the guest agent reports as the new VM.
@@ -1622,9 +1626,25 @@ class LocalDiskMigrationService implements MigrationInterface
         UserHelper::setUserById($vm->iam_user_id);
         UserHelper::setCurrentAccountById($vm->iam_account_id);
 
+        // On this platform a VM's name-label on the hypervisor is its own uuid. The imported VM still carries the
+        // OLD VM's uuid as name-label, so give it the new VM's uuid first (same call the VM provisioning uses).
+        $targetHost = ComputeMembers::withoutGlobalScope(AuthorizationScope::class)
+            ->where('id', $vm->iaas_compute_member_id)
+            ->firstOrFail();
+
+        if (!ComputeMemberXenService::renameVirtualMachine($targetHost, $vm)) {
+            throw new \Exception('Could not set the hypervisor name-label of VM ' . $vm->uuid . ' on ' . $targetHost->name . '.');
+        }
+
+        Log::info(__METHOD__ . self::logTag() . ' | name-label of ' . $vm->hypervisor_uuid . ' on ' . $targetHost->name
+            . ' is now ' . $vm->uuid);
+
         // unmountCD/mountCD address the VM by hypervisor_data['name-label']; a cloned row carries the old VM's.
         $vm->updateQuietly(['hypervisor_data' => VirtualMachinesXenService::getVmParameters($vm)]);
         $vm = $vm->fresh();
+
+        Log::info(__METHOD__ . self::logTag() . ' | hypervisor_data refreshed, name-label=' . ($vm->hypervisor_data['name-label'] ?? 'n/a')
+            . ' power-state=' . ($vm->hypervisor_data['power-state'] ?? 'n/a'));
 
         $driver = app(VirtualMachineManager::class)->getAdapter($vm);
 
@@ -1636,7 +1656,12 @@ class LocalDiskMigrationService implements MigrationInterface
             throw new \Exception('Could not rebuild the configuration ISO of VM ' . $vm->uuid . ': no ISO repository found for it.');
         }
 
+        Log::info(__METHOD__ . self::logTag() . ' | Configuration ISO config-' . $vm->uuid . '.iso rebuilt with '
+            . get_class($driver) . ', inserting it into the CD drive');
+
         VirtualMachinesXenService::remountConfigurationIso($vm);
+
+        Log::info(__METHOD__ . self::logTag() . ' | Configuration ISO inserted, dispatching the Start action');
 
         dispatch(new \NextDeveloper\IAAS\Actions\VirtualMachines\Start($vm));
 
