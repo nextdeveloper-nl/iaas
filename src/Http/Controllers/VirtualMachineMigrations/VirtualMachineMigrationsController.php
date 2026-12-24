@@ -196,6 +196,9 @@ class VirtualMachineMigrationsController extends AbstractController
             ->whereNull('deleted_at')
             ->firstOrFail();
 
+        //  Operator role and cloud node scope, same gate as the warm routes.
+        WarmMigrationPlanService::authorizePlan($vm, $target);
+
         $plan = EvacuationService::proposePlan($vm, $target, $request->input('options', []));
 
         return response()->json($plan);
@@ -216,11 +219,19 @@ class VirtualMachineMigrationsController extends AbstractController
     public function approve(Request $request)
     {
         $request->validate([
-            'plan'             => 'required|array',
-            'plan.is_feasible' => 'required|boolean',
+            'plan'                           => 'required|array',
+            'plan.vm.uuid'                   => 'required|string',
+            'plan.target_compute_member.uuid' => 'required|string',
+            'options'                        => 'sometimes|array',
         ]);
 
-        $migration = EvacuationService::approvePlan($request->input('plan'));
+        //  Only the two uuids are read from the plan. The plan itself is computed again on the server (the plan
+        //  holds execution state the migration later acts on, so a client plan is never stored).
+        $migration = WarmMigrationPlanService::approveCold(
+            $request->input('plan.vm.uuid'),
+            $request->input('plan.target_compute_member.uuid'),
+            $request->input('options', [])
+        );
 
         return ResponsableFactory::makeResponse($this, $migration);
     }
@@ -236,7 +247,7 @@ class VirtualMachineMigrationsController extends AbstractController
      */
     public function preFlightChecks($ref)
     {
-        $migration = $this->resolveMigration($ref);
+        $migration = $this->resolveColdMigration($ref);
         $service   = new MigrationService();
         $service->preFlightChecks($migration);
 
@@ -250,7 +261,7 @@ class VirtualMachineMigrationsController extends AbstractController
      */
     public function collectMetadata($ref)
     {
-        $migration = $this->resolveMigration($ref);
+        $migration = $this->resolveColdMigration($ref);
         $service   = new MigrationService();
         $metadata  = $service->collectSourceMetadata($migration);
 
@@ -270,7 +281,7 @@ class VirtualMachineMigrationsController extends AbstractController
      */
     public function coalesceVhd($ref, Request $request)
     {
-        $migration = $this->resolveMigration($ref);
+        $migration = $this->resolveColdMigration($ref);
 
         if ($request->boolean('force_delete_snapshots')) {
             $options = is_array($migration->options)
@@ -294,7 +305,7 @@ class VirtualMachineMigrationsController extends AbstractController
      */
     public function shutdown($ref)
     {
-        $migration = $this->resolveMigration($ref);
+        $migration = $this->resolveColdMigration($ref);
         $service   = new MigrationService();
         $service->shutdownSourceVm($migration);
 
@@ -313,7 +324,7 @@ class VirtualMachineMigrationsController extends AbstractController
      */
     public function copyVhd($ref, Request $request)
     {
-        $migration = $this->resolveMigration($ref);
+        $migration = $this->resolveColdMigration($ref);
 
         if ($request->boolean('dry_run')) {
             $options = is_array($migration->options)
@@ -348,7 +359,7 @@ class VirtualMachineMigrationsController extends AbstractController
      */
     public function rescanSr($ref)
     {
-        $migration  = $this->resolveMigration($ref);
+        $migration  = $this->resolveColdMigration($ref);
         $service    = new MigrationService();
         $vdiUuidMap = $service->rescanTargetSr($migration);
 
@@ -365,7 +376,7 @@ class VirtualMachineMigrationsController extends AbstractController
      */
     public function recreateVm($ref)
     {
-        $migration  = $this->resolveMigration($ref);
+        $migration  = $this->resolveColdMigration($ref);
         $options    = is_array($migration->options)
             ? $migration->options
             : (json_decode($migration->options, true) ?? []);
@@ -387,7 +398,7 @@ class VirtualMachineMigrationsController extends AbstractController
      */
     public function validateMigration($ref)
     {
-        $migration = $this->resolveMigration($ref);
+        $migration = $this->resolveColdMigration($ref);
         $service   = new MigrationService();
         $summary   = $service->postMigrationValidation($migration);
 
@@ -405,7 +416,7 @@ class VirtualMachineMigrationsController extends AbstractController
      */
     public function syncDb($ref)
     {
-        $migration = $this->resolveMigration($ref);
+        $migration = $this->resolveColdMigration($ref);
         $service   = new MigrationService();
         $service->syncDatabaseRecords($migration);
 
@@ -419,7 +430,7 @@ class VirtualMachineMigrationsController extends AbstractController
      */
     public function startVm($ref)
     {
-        $migration = $this->resolveMigration($ref);
+        $migration = $this->resolveColdMigration($ref);
         $service   = new MigrationService();
         $service->startVmOnTarget($migration);
 
@@ -433,7 +444,7 @@ class VirtualMachineMigrationsController extends AbstractController
      */
     public function run($ref)
     {
-        $migration = $this->resolveMigration($ref);
+        $migration = $this->resolveColdMigration($ref);
         $service   = new MigrationService();
         $service->run($migration);
 
@@ -586,6 +597,19 @@ class VirtualMachineMigrationsController extends AbstractController
     // ─────────────────────────────────────────────────────────────────────────
     // HELPERS
     // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * The migration of a cold, step-by-step route: only for an operator of that cloud, and never a warm migration.
+     */
+    private function resolveColdMigration(string $ref): VirtualMachineMigrations
+    {
+        $migration = $this->resolveMigration($ref);
+
+        WarmMigrationPlanService::authorizeMigration($migration);
+        WarmMigrationPlanService::assertColdMigration($migration);
+
+        return $migration;
+    }
 
     private function resolveMigration(string $ref): VirtualMachineMigrations
     {

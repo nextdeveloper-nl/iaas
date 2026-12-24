@@ -318,6 +318,59 @@ class WarmMigrationPlanService
     // HELPERS
     // ─────────────────────────────────────────────────────────────────────────
 
+    // ─────────────────────────────────────────────────────────────────────────
+    // SHARED GATES (also used by the cold, step-by-step routes of the controller)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /** Operator role + cloud node scope for an existing migration record. */
+    public static function authorizeMigration(VirtualMachineMigrations $migration): void
+    {
+        self::assertOperator();
+        self::assertCloudNodeScope($migration);
+    }
+
+    /** Operator role + cloud node scope for a migration that is about to be planned. */
+    public static function authorizePlan(VirtualMachines $vm, ComputeMembers $target): void
+    {
+        self::assertOperator();
+        self::assertCloudNodeScope(null, $vm, $target);
+    }
+
+    /** The cold step routes must not touch a warm migration: the warm jobs drive those steps themselves. */
+    public static function assertColdMigration(VirtualMachineMigrations $migration): void
+    {
+        if ((self::options($migration)['mode'] ?? null) === 'warm') {
+            throw new \InvalidArgumentException('This is a warm migration, use the /warm routes for it.');
+        }
+    }
+
+    /**
+     * Cold approve. Like the warm approve, the plan is computed again here from the VM and the target host; a plan
+     * sent by the caller is never stored (it holds execution state that the migration service later acts on).
+     *
+     * @param array $options same keys as EvacuationService::proposePlan (preferred_storage_type, ...)
+     */
+    public static function approveCold(string $vmUuid, string $targetUuid, array $options = []): VirtualMachineMigrations
+    {
+        $vm     = self::findVm($vmUuid);
+        $target = self::findComputeMember($targetUuid);
+
+        self::authorizePlan($vm, $target);
+
+        $plan = EvacuationService::proposePlan($vm, $target, $options);
+
+        if (!$plan['is_feasible']) {
+            throw new \InvalidArgumentException('The plan is not feasible: ' . implode(' | ', $plan['warnings']));
+        }
+
+        if (self::activeMigrationOf((int) $plan['vm']['id'])) {
+            throw new \InvalidArgumentException('This virtual machine already has an unfinished migration.');
+        }
+
+        //  Operator roles have no create right on the migrations table; the operator and cloud scope are checked above.
+        return UserHelper::withRolesCheckBypassed(fn () => EvacuationService::approvePlan($plan));
+    }
+
     /** Only operators move VMs between hosts (same roles that may discover hosts). */
     private static function assertOperator(): void
     {

@@ -69,3 +69,11 @@ database queue, or a deployment without the connection) they run on the normal `
 
 A deploy that restarts the container while a migration step runs interrupts it. The step flag stays set; use
 `abort` with `force: true` and start again. Avoid deploying during a migration.
+
+## Cold step-by-step routes
+
+The older cold routes (`/propose`, `/approve`, `/{id}/pre-flight`, `/collect-metadata`, `/coalesce-vhd`, `/shutdown`,
+`/copy-vhd`, `/rescan-sr`, `/recreate-vm`, `/validate`, `/sync-db`, `/start-vm`, `/run`) use the same gate as the warm
+routes: operator role and own cloud node. They refuse a migration whose mode is `warm`. The cold `/approve` still
+takes `plan`, but only `plan.vm.uuid` and `plan.target_compute_member.uuid` are read: the plan is computed again on
+the server (optional top-level `options` as in `/propose`).
