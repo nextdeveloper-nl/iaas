@@ -8,6 +8,7 @@ use NextDeveloper\Commons\Exceptions\NotAllowedException;
 use NextDeveloper\IAAS\Actions\VirtualMachineMigrations\WarmCutover;
 use NextDeveloper\IAAS\Actions\VirtualMachineMigrations\WarmPreSeed;
 use NextDeveloper\IAAS\Database\Models\ComputeMembers;
+use NextDeveloper\IAAS\Services\ComputeMembersService;
 use NextDeveloper\IAAS\Database\Models\StorageVolumes;
 use NextDeveloper\IAAS\Database\Models\VirtualDiskImages;
 use NextDeveloper\IAAS\Database\Models\VirtualMachineMigrations;
@@ -60,6 +61,8 @@ class WarmMigrationPlanService
         $vm     = self::findVm($input['vm_id']);
         $target = self::findComputeMember($input['target_compute_member_id']);
 
+        self::assertCloudNodeScope(null, $vm, $target);
+
         return EvacuationService::proposePlan($vm, $target, self::storageOptions($vm, $input));
     }
 
@@ -94,10 +97,14 @@ class WarmMigrationPlanService
             throw new \InvalidArgumentException('cutover_at must be in the future.');
         }
 
-        $vm   = self::findVm($input['vm_id']);
+        $vm     = self::findVm($input['vm_id']);
+        $target = self::findComputeMember($input['target_compute_member_id']);
+
+        self::assertCloudNodeScope(null, $vm, $target);
+
         $plan = EvacuationService::proposePlan(
             $vm,
-            self::findComputeMember($input['target_compute_member_id']),
+            $target,
             self::storageOptions($vm, $input)
         );
 
@@ -138,6 +145,7 @@ class WarmMigrationPlanService
     public static function start(VirtualMachineMigrations $migration): string
     {
         self::assertOperator();
+        self::assertCloudNodeScope($migration);
         self::assertWarm($migration);
 
         $phase = self::state($migration)['phase'] ?? 'none';
@@ -162,6 +170,7 @@ class WarmMigrationPlanService
     public static function cutoverNow(VirtualMachineMigrations $migration): string
     {
         self::assertOperator();
+        self::assertCloudNodeScope($migration);
         self::assertWarm($migration);
         self::assertSeeded($migration);
 
@@ -182,6 +191,7 @@ class WarmMigrationPlanService
     public static function reschedule(VirtualMachineMigrations $migration, ?Carbon $cutoverAt): ?string
     {
         self::assertOperator();
+        self::assertCloudNodeScope($migration);
         self::assertWarm($migration);
 
         $options = self::options($migration);
@@ -220,6 +230,7 @@ class WarmMigrationPlanService
     public static function abort(VirtualMachineMigrations $migration, bool $force = false): VirtualMachineMigrations
     {
         self::assertOperator();
+        self::assertCloudNodeScope($migration);
         self::assertWarm($migration);
 
         if (!$force && !empty(self::options($migration)['warm_running'])) {
@@ -242,6 +253,7 @@ class WarmMigrationPlanService
     public static function cleanup(VirtualMachineMigrations $migration): VirtualMachineMigrations
     {
         self::assertOperator();
+        self::assertCloudNodeScope($migration);
         self::assertWarm($migration);
 
         (new WarmLocalDiskMigrationService())->cleanup($migration);
@@ -253,6 +265,7 @@ class WarmMigrationPlanService
     public static function status(VirtualMachineMigrations $migration): array
     {
         self::assertOperator();
+        self::assertCloudNodeScope($migration);
 
         $options = self::options($migration);
         $warm    = $options['warm'] ?? [];
@@ -310,6 +323,43 @@ class WarmMigrationPlanService
     {
         if (!UserHelper::hasRole('datacenter-admin') && !UserHelper::hasRole('cloud-node-admin')) {
             throw new NotAllowedException('You are not allowed to migrate virtual machines.');
+        }
+    }
+
+    /**
+     * Operators only work on their own cloud: the cloud node of every compute member involved (the VM's source host,
+     * the target host) must belong to the caller's current account. system-admin is platform-wide and skips this.
+     *
+     * Give either a migration (its source and target hosts are read from the record) or the VM and target host.
+     */
+    private static function assertCloudNodeScope(
+        ?VirtualMachineMigrations $migration,
+        ?VirtualMachines $vm = null,
+        ?ComputeMembers $target = null
+    ): void {
+        if (UserHelper::hasRole('system-admin')) {
+            return;
+        }
+
+        if ($migration) {
+            $ids = array_filter([$migration->source_iaas_compute_member_id, $migration->target_iaas_compute_member_id]);
+        } else {
+            $ids = array_filter([$vm?->iaas_compute_member_id, $target?->id]);
+        }
+
+        $accountId = UserHelper::currentAccount()?->id;
+
+        foreach ($ids as $computeMemberId) {
+            $member    = ComputeMembers::withoutGlobalScope(AuthorizationScope::class)->where('id', $computeMemberId)->first();
+            $cloudNode = $member ? ComputeMembersService::getCloudNode($member) : null;
+
+            //  A host with no resolvable cloud node, or one owned by another account, is out of scope.
+            if (!$cloudNode || !$accountId || (int) $cloudNode->iam_account_id !== (int) $accountId) {
+                Log::warning('[WarmMigrationPlanService] Denied: compute member id=' . $computeMemberId
+                    . ' is not in a cloud node of account id=' . ($accountId ?? 'none'));
+
+                throw new NotAllowedException('You are not allowed to migrate virtual machines on this cloud node.');
+            }
         }
     }
 

@@ -4,7 +4,7 @@ Plan, schedule and trigger a warm VM migration (snapshot copy while the VM runs,
 downtime) without logging into a container. It does the same as `php artisan leo:migrate-local-vm-warm`; the copy
 itself runs in queued actions, never inside the HTTP request.
 
-All routes are under `/iaas/virtual-machine-migrations` and need the `datacenter-admin` or `cloud-node-admin` role.
+All routes are under `/iaas/virtual-machine-migrations` and need the `datacenter-admin` or `cloud-node-admin` role. An operator can only move VMs inside their own cloud: the cloud node of the VM's current host and of the target host must belong to the caller's current account (`system-admin` is not limited). Otherwise the call is refused with "You are not allowed to migrate virtual machines on this cloud node."
 Ids in request bodies are UUIDs and are named `*_id`.
 
 ## Flow

@@ -22,7 +22,7 @@ Two phases, which the UI should show as two clearly different stages:
 The old VM is never written to. It stays on the old host, stopped and renamed `mig-source-<name>`, until an operator
 cleans up. The IP addresses and MAC addresses stay the same.
 
-Only platform operators (`datacenter-admin` or `cloud-node-admin` roles) can use these calls. Other users get 403.
+Only platform operators (`datacenter-admin` or `cloud-node-admin` roles) can use these calls. Other users get 403. Operators also only see and move VMs on their own cloud nodes (the source and target hosts must belong to the operator's account), so offer only target hosts of that cloud.
 
 ## 2. The screens
 
