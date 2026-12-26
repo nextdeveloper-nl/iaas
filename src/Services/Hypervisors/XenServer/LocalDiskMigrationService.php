@@ -777,10 +777,10 @@ class LocalDiskMigrationService implements MigrationInterface
     //           as root, so the export must allow root writes (no_root_squash).
     //           xe handles the SR-specific disk format (LVM/EXT) internally,
     //           so this works uniformly regardless of source/target SR type.
-    //           `--preserve` keeps VIF MAC addresses from source; network
-    //           attachment is still fixed up in recreateVmOnTarget() since
-    //           imported VIFs reference source network UUIDs that usually
-    //           don't exist on the target pool.
+    //           The import runs WITHOUT --preserve (the VM gets its own uuid); the
+    //           VIFs are recreated in recreateVmOnTarget() with the source MACs
+    //           and the target networks, since imported VIFs reference source
+    //           network UUIDs that usually don't exist on the target pool.
     //
     //           A finished export is recorded in options.export_done, so
     //           re-running this step after a failed import only repeats the
@@ -838,9 +838,10 @@ class LocalDiskMigrationService implements MigrationInterface
         $exportCmd = 'xe vm-export uuid=' . escapeshellarg($vm->hypervisor_uuid)
             . ' filename=' . escapeshellarg($exportFile);
 
+        // No --preserve: the imported VM gets its own uuid (see WarmLocalDiskMigrationService::preSeed). The VIFs are
+        // recreated with the source MACs in recreateVmOnTarget().
         $importCmd = 'xe vm-import filename=' . escapeshellarg($exportFile)
-            . ' sr-uuid=' . escapeshellarg($targetStorageVolume->hypervisor_uuid)
-            . ' --preserve';
+            . ' sr-uuid=' . escapeshellarg($targetStorageVolume->hypervisor_uuid);
 
         if ($isDryRun) {
             $options['dry_run_commands'] = [

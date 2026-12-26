@@ -171,10 +171,13 @@ class WarmLocalDiskMigrationService
 
             $this->updateStep($migration, 'warm-seed', 50, 'Importing seed on ' . $target->name);
 
+            // No --preserve: the imported VM gets its OWN uuid. With --preserve it kept the source VM's uuid, which made
+            // the import fail when an old copy of that VM was still on the target ("would create a duplicate vm") and
+            // left two DB rows with one hypervisor_uuid (one VM's delete or scan hit the other). The VIFs are
+            // recreated with the source MACs in recreateVmOnTarget(), so MAC preservation is not needed here.
             $result = LocalDiskMigrationService::performCommand(
                 'xe vm-import filename=' . escapeshellarg($file)
-                . ' sr-uuid=' . escapeshellarg($targetSv->hypervisor_uuid)
-                . ' --preserve',
+                . ' sr-uuid=' . escapeshellarg($targetSv->hypervisor_uuid),
                 $target
             );
 
