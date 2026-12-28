@@ -5,6 +5,7 @@ namespace NextDeveloper\IAAS\Actions\VirtualMachines;
 use Illuminate\Support\Facades\Log;
 use NextDeveloper\Commons\Actions\AbstractAction;
 use NextDeveloper\Commons\Helpers\StateHelper;
+use NextDeveloper\Commons\Services\CommentsService;
 use NextDeveloper\Events\Services\Events;
 use NextDeveloper\IAAS\Database\Models\VirtualMachines;
 use NextDeveloper\IAAS\Services\Hypervisors\VirtualMachineManager;
@@ -19,6 +20,9 @@ class Snapshot extends AbstractAction
         'snapshot-taken:NextDeveloper\IAAS\VirtualMachines',
         'snapshot-failed:NextDeveloper\IAAS\VirtualMachines'
     ];
+
+    /** Tells callers (the MCP allow-list) that this version refuses locked VMs. */
+    public const REFUSES_LOCKED = true;
 
     public function __construct(VirtualMachines $vm)
     {
@@ -41,6 +45,13 @@ class Snapshot extends AbstractAction
 
         if($this->model->deleted_at != null) {
             $this->setFinished('I cannot complete this process because the VM is already deleted');
+            return;
+        }
+
+        //  A locked VM refuses snapshots too, like start, restart and shutdown.
+        if($this->model->is_locked) {
+            CommentsService::createSystemComment('Cannot snapshot this virtual machine because it is locked.', $this->model);
+            $this->setFinished('Virtual machine is locked, therefore I cannot continue.');
             return;
         }
 
