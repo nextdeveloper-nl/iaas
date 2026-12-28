@@ -21,6 +21,9 @@ class Snapshot extends AbstractAction
         'snapshot-failed:NextDeveloper\IAAS\VirtualMachines'
     ];
 
+    /** Tells callers (the MCP allow-list) that this version refuses locked VMs. */
+    public const REFUSES_LOCKED = true;
+
     public function __construct(VirtualMachines $vm)
     {
         $this->model = $vm;
